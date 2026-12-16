@@ -4,6 +4,8 @@ Changes you'll notice in Folder Explorer. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.3.9] - 2026-12-16
+
 ### Added
 
 - Phone-style **Large Folder** (`2×2`, `3×3`, or resizable multi-cell span) with a rounded frosted-glass card, direct single-click app launching, drag-out and drag-in support, and a 2×2 mini "more" slot when items exceed the grid.
@@ -117,7 +119,8 @@ The first tracked version. Every earlier build said "0.1.0" whatever it containe
 - No console window flashes from *New ▸* or at start.
 - Slow network shortcuts don't hold up the wallpaper and previews; desktop refreshes that change nothing aren't redrawn or saved; hidden windows use less memory.
 
-[Unreleased]: https://github.com/CartQwQ/folder-explorer/compare/v0.3.8...HEAD
+[Unreleased]: https://github.com/CartQwQ/folder-explorer/compare/v0.3.9...HEAD
+[0.3.9]: https://github.com/CartQwQ/folder-explorer/compare/v0.3.8...v0.3.9
 [0.3.8]: https://github.com/CartQwQ/folder-explorer/compare/v0.3.7...v0.3.8
 [0.3.7]: https://github.com/Cafunw/folder-explorer/compare/v0.3.6...v0.3.7
 [0.3.6]: https://github.com/Cafunw/folder-explorer/compare/v0.3.5...v0.3.6
