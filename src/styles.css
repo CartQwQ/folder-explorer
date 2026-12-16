@@ -577,6 +577,58 @@ textarea {
   overflow: hidden;
 }
 
+/* ColorOS 17 fluid large-folder morph: independent GPU-composited glass surface + free-flying icons */
+.panel-scrim {
+  will-change: opacity;
+}
+
+.panel-morph-bg {
+  position: absolute;
+  background: rgba(var(--glass-rgb), var(--panel-alpha));
+  backdrop-filter: blur(var(--panel-blur)) saturate(1.65);
+  border: 1px solid rgba(var(--panel-fg-rgb), 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    var(--shadow-lg);
+  will-change: transform, border-radius;
+}
+
+:root[data-quiet] .panel-morph-bg {
+  backdrop-filter: none !important;
+}
+
+.panel-card[data-coloros-morph="true"] {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  border: none !important;
+  box-shadow: none !important;
+  overflow: visible;
+}
+
+.panel-fly-item {
+  will-change: transform, opacity;
+}
+
+@keyframes coloros-label-in {
+  0%,
+  36% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.panel-card[data-coloros-morph="true"] .tile-label {
+  animation: coloros-label-in 280ms cubic-bezier(0.1, 0, 0.1, 1) both;
+}
+
+.panel-card[data-coloros-morph="true"][data-exiting="true"] .tile-label {
+  animation: none;
+  opacity: 0 !important;
+  transition: opacity 75ms ease-out;
+}
+
 /* the card's glass follows the theme (--glass-rgb), so does what is drawn on it; the iOS title
    and crumbs above the card sit on the dimmed desktop and stay white */
 :root[data-theme="light"] .panel-card {

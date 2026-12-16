@@ -1,7 +1,7 @@
 import { api } from "../api";
 import { t } from "../i18n";
 import { cellAt, gridAt, primaryGrid } from "../layout/grid";
-import { createFenceAt, createHeadingNear, HEADING_WIDTH, isFence, setCollapsed } from "../layout/blocks";
+import { createFenceAt, createHeadingNear, HEADING_WIDTH, isFence, isLarge, setCollapsed } from "../layout/blocks";
 import {
   createFolderAt,
   DEFAULT_FENCE_SIZE,
@@ -36,7 +36,7 @@ import type { Placement } from "../types";
 import { enterJiggle } from "./Jiggle";
 import { liveItem } from "./live";
 import { lockedOnPath, requestUnlock } from "./locks";
-import { rectOf } from "./registry";
+import { captureLargeSnapshot, getLastLargeSnapshot, rectOf } from "./registry";
 import { playSound } from "./sounds";
 import {
   baseName,
@@ -77,8 +77,18 @@ export function openId(id: string) {
     .catch(() => toast(t.operationFailed));
 }
 
+let closingLargeTimer: number | undefined;
+
+export function clearClosingLarge(folderId?: string) {
+  window.clearTimeout(closingLargeTimer);
+  const cur = get().closingLargeId;
+  if (!cur) return;
+  if (folderId && cur !== folderId) return;
+  set({ closingLargeId: null });
+}
+
 export function openFolder(folderId: string, opts: { editTitle?: boolean } = {}) {
-  const { layout, panel, grids } = get();
+  const { layout, panel, grids, closingLargeId } = get();
   if (!layout.folders[folderId]) return;
   const locked = lockedOnPath(folderId);
   if (locked) {
@@ -89,27 +99,57 @@ export function openFolder(folderId: string, opts: { editTitle?: boolean } = {})
   const top = stack[0];
   // a group inside a fence: its own tile there, not the fence's title bar
   const inFence = stack.length > 1 && isFence(layout, top) ? stack[1] : undefined;
-  const r = rectOf(inFence ?? top);
+  const isTopLarge = !inFence && isLarge(layout, top);
+  // If reopening while the same large folder is mid-close, reuse its pre-scale snapshot so desktop
+  // depth pullback never distorts the measured coordinates.
+  const largeSnapshot = panel
+    ? panel.largeSnapshot
+    : isTopLarge
+      ? (closingLargeId === top ? getLastLargeSnapshot(top) : null) ?? captureLargeSnapshot(top)
+      : null;
+  const r = largeSnapshot
+    ? {
+        left: largeSnapshot.card.left,
+        top: largeSnapshot.card.top,
+        width: largeSnapshot.card.width,
+        height: largeSnapshot.card.height,
+      }
+    : rectOf(inFence ?? top);
   const pl = layout.placements[top];
   const monitorId = panel?.monitorId ?? pl?.m ?? primaryGrid(grids).monitorId;
+  window.clearTimeout(closingLargeTimer);
   set({
     panel: {
       stack,
       monitorId,
       from: panel ? panel.from : inFence,
       origin: panel ? panel.origin : r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null,
+      largeSnapshot,
       editTitle: !!opts.editTitle,
       dir: 1,
       openedAt: Date.now(),
     },
+    closingLargeId: null,
     selection: new Set(),
   });
   playSound("open");
 }
 
 export function closePanel() {
-  if (get().panel) playSound("close");
-  set({ panel: null, selection: new Set(), rename: get().rename?.where === "panel" ? null : get().rename });
+  const p = get().panel;
+  if (p) playSound("close");
+  const closingLargeId = p?.largeSnapshot && !p.from ? p.stack[0] : null;
+  window.clearTimeout(closingLargeTimer);
+  if (closingLargeId) {
+    // Safety fallback in case exit callback is skipped (e.g. layout change or reduced motion)
+    closingLargeTimer = window.setTimeout(() => clearClosingLarge(closingLargeId), 700);
+  }
+  set({
+    panel: null,
+    closingLargeId,
+    selection: new Set(),
+    rename: get().rename?.where === "panel" ? null : get().rename,
+  });
 }
 
 export function panelBack() {

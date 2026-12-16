@@ -4,6 +4,13 @@ Changes you'll notice in Folder Explorer. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Changed
+
+- Rebuilt **Large Folder** open, close, resize, press, and drag-hover animations with a ColorOS 17 fluid spring engine:
+  - Shared-element per-icon flight from each preview slot directly into the expanded panel grid (zero ghosting or opacity crossfade flash) with an independently GPU-composited glass morph surface.
+  - Quadrant-aware wave closing springs (per-icon bounce gradient from `0.16` to `0.10` at `response 0.40`), half-delayed title reveal on open and instant title dismissal on close (`response 0.15`), and diagonal staggered wave springs when switching between `2×2` and `3×3`.
+  - Removed the 350ms scrim lock for instant click-to-interrupt and mid-close tap-to-reopen with velocity continuity, lighter GPU-friendly blur scrim (`14px` with critically damped opacity spring), and subtle workspace depth pullback (`0.955`) while a folder panel is open.
+
 ## [0.3.9] - 2026-12-16
 
 ### Added

@@ -65,6 +65,88 @@ export function rectOf(id: string) {
   return (icon ?? el).getBoundingClientRect();
 }
 
+/** Exact window-space geometry of one preview icon inside a desktop large folder. */
+export type LargeSlotRect = {
+  cx: number;
+  cy: number;
+  size: number;
+};
+
+/** Snapshot captured right before opening a large folder for ColorOS shared-element morphing. */
+export type LargeFolderSnapshot = {
+  folderId: string;
+  card: { left: number; top: number; width: number; height: number; radius: number };
+  slots: Record<string, LargeSlotRect>;
+  /** Slots ordered top-to-bottom, left-to-right matching large folder grid order for post-reorder close landing. */
+  orderedSlots: LargeSlotRect[];
+  overflow: LargeSlotRect | null;
+};
+
+/** Live icon-slot elements inside each desktop LargeFolder: folderId -> (slotKey -> element). */
+const largeSlotEls = new Map<string, Map<string, HTMLElement>>();
+const lastLargeSnapshots = new Map<string, LargeFolderSnapshot>();
+
+export const LARGE_OVERFLOW_KEY = "__more__";
+
+export function registerLargeSlot(folderId: string, key: string, el: HTMLElement | null) {
+  let map = largeSlotEls.get(folderId);
+  if (el) {
+    if (!map) {
+      map = new Map();
+      largeSlotEls.set(folderId, map);
+    }
+    map.set(key, el);
+  } else if (map) {
+    if (map.get(key)) map.delete(key);
+    if (map.size === 0) largeSlotEls.delete(folderId);
+  }
+}
+
+export function getLastLargeSnapshot(folderId: string): LargeFolderSnapshot | null {
+  return lastLargeSnapshots.get(folderId) ?? null;
+}
+
+/** Measures a large folder's exact glass card & per-icon preview slots in window coordinates. */
+export function captureLargeSnapshot(folderId: string): LargeFolderSnapshot | null {
+  const cardEl = iconEls.get(folderId);
+  if (!cardEl || !cardEl.isConnected) return null;
+  const cr = cardEl.getBoundingClientRect();
+  if (cr.width <= 0 || cr.height <= 0) return null;
+  const cs = window.getComputedStyle(cardEl);
+  const radius = Number.parseFloat(cs.borderTopLeftRadius) || 24;
+  const slots: Record<string, LargeSlotRect> = {};
+  const orderedSlots: LargeSlotRect[] = [];
+  let overflow: LargeSlotRect | null = null;
+  const map = largeSlotEls.get(folderId);
+  if (map) {
+    for (const [key, el] of map) {
+      if (!el.isConnected) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      const rec: LargeSlotRect = {
+        cx: r.left + r.width / 2,
+        cy: r.top + r.height / 2,
+        size: (r.width + r.height) / 2,
+      };
+      if (key === LARGE_OVERFLOW_KEY) overflow = rec;
+      else {
+        slots[key] = rec;
+        orderedSlots.push(rec);
+      }
+    }
+  }
+  orderedSlots.sort((a, b) => (Math.abs(a.cy - b.cy) > 10 ? a.cy - b.cy : a.cx - b.cx));
+  const snap: LargeFolderSnapshot = {
+    folderId,
+    card: { left: cr.left, top: cr.top, width: cr.width, height: cr.height, radius },
+    slots,
+    orderedSlots,
+    overflow,
+  };
+  lastLargeSnapshots.set(folderId, snap);
+  return snap;
+}
+
 const pagePositions = new Map<string, MotionValue<number>>();
 
 /**

@@ -5,16 +5,17 @@ import { t } from "../i18n";
 import { largeCardRadius, largeFolderGeometry } from "../layout/blocks";
 import type { GridInfo } from "../layout/grid";
 import { isFolderId } from "../layout/model";
-import { groupTileStyle, spring } from "../settings";
+import { groupTileStyle } from "../settings";
 import type { DesktopItem, Placement, VirtualFolder } from "../types";
 import { commitRename, openFolder, openId, showItemMenu, startRename } from "./actions";
+import { coloros } from "./colorosMotion";
 import { beginBlockPointer, beginIconPointer, useBump, useDrag, type DropTarget } from "./dnd";
 import { jigglePhase } from "./fx";
 import { GlyphBadges, LiveImage, LockMark, useFrequentIds } from "./GroupContent";
 import { armLongPress, JiggleBadge, jiggling, useJiggle } from "./Jiggle";
 import { useLiveItems } from "./live";
 import { requestUnlock, useContentHidden } from "./locks";
-import { iconEls } from "./registry";
+import { iconEls, LARGE_OVERFLOW_KEY, registerLargeSlot } from "./registry";
 import { nameIn, toast, useAnimation, useDesk, useReducedMotion } from "./store";
 import { FolderGlyph, ItemImage, useFolderLook } from "./Tile";
 
@@ -44,15 +45,20 @@ function useLargeEntries(folder: VirtualFolder | undefined): SlotEntry[] {
 }
 
 /**
- * Phone-style large folder (2×2 / 3×3 / spanned cells): rounded frosted-glass card without a title
- * bar, big directly-launchable icons inside with iOS spring physics, a 2×2 mini "more" cluster in
- * the last slot when there are more items than slots, and the folder name underneath.
+ * ColorOS-style fluid large folder (2×2 / 3×3 / spanned cells):
+ * - Rounded liquid-glass card with zero title bar, big directly-launchable icons, 2×2 mini overflow
+ *   cluster in the last slot, and folder name underneath.
+ * - Registers exact per-icon DOM handles for ColorOS shared-element open/close morphing, and stays
+ *   instantly hidden (0ms handoff, zero ghosting) throughout the panel's flight until touchdown.
+ * - Uses ColorOS ResizeFolderByMenuAnimUtils diagonal wave springs on 2×2 ↔ 3×3 transitions and
+ *   IconPressAnimManager 0.85 press physics on icons.
  */
 export function LargeFolder({ id, g, pl, moving }: { id: string; g: GridInfo; pl: Placement; moving: boolean }) {
   const folder = useDesk((s) => s.layout.folders[id]);
   const selected = useDesk((s) => s.selection.has(id));
   const renaming = useDesk((s) => s.rename?.id === id);
-  const panelOpen = useDesk((s) => s.panel?.stack[0] === id);
+  const panelOpen = useDesk((s) => s.panel?.stack[0] === id && !s.panel?.from);
+  const closingThis = useDesk((s) => s.closingLargeId === id);
   const labels = useDesk((s) => s.settings.grid.labels);
   const lockLayout = useDesk((s) => s.settings.behavior.lockLayout);
   const defaultColor = useDesk((s) => s.settings.folders.defaultColor);
@@ -69,6 +75,8 @@ export function LargeFolder({ id, g, pl, moving }: { id: string; g: GridInfo; pl
   const hidden = useContentHidden(id);
   const entries = useLargeEntries(folder);
   const cardRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const prevAreaRef = useRef<number | null>(null);
 
   useEffect(() => {
     const el = cardRef.current;
@@ -79,12 +87,26 @@ export function LargeFolder({ id, g, pl, moving }: { id: string; g: GridInfo; pl
     };
   }, [id]);
 
+  const geo = largeFolderGeometry(g, pl, look.preview, labels);
+  const area = geo.w * geo.cardH;
+  const expanding = prevAreaRef.current === null ? true : area >= prevAreaRef.current;
+  useEffect(() => {
+    prevAreaRef.current = area;
+  }, [area]);
+
+  const totalSlots = geo.cols * geo.rows;
+  const hasOverflow = entries.length > totalSlots;
+
+  useEffect(() => {
+    const el = hasOverflow ? moreRef.current : null;
+    registerLargeSlot(id, LARGE_OVERFLOW_KEY, el);
+    return () => registerLargeSlot(id, LARGE_OVERFLOW_KEY, null);
+  }, [id, hasOverflow]);
+
   if (!folder) return null;
 
-  const geo = largeFolderGeometry(g, pl, look.preview, labels);
-  const totalSlots = geo.cols * geo.rows;
+  const morphHidden = panelOpen || closingThis;
   const hiddenIds = dragIds?.length ? new Set(dragIds) : null;
-  const hasOverflow = entries.length > totalSlots;
   const directCount = hasOverflow ? Math.max(0, totalSlots - 1) : entries.length;
   const direct = entries.slice(0, directCount);
   const overflow = hasOverflow ? entries.slice(directCount, directCount + 4) : [];
@@ -98,19 +120,16 @@ export function LargeFolder({ id, g, pl, moving }: { id: string; g: GridInfo; pl
     borderRadius: radius,
     padding: Math.max(4, geo.pad - box.borderPx),
     ...box.style,
-    backdropFilter: visible && look.blur > 0 ? `blur(${look.blur}px) saturate(1.6)` : "none",
+    backdropFilter: visible && look.blur > 0 ? `blur(${look.blur}px) saturate(1.5)` : "none",
   };
   const phase = jiggle ? jigglePhase(id) : null;
-  const iosSpring = reduced ? { duration: 0 } : spring({ animation }, 0.36, 0.32);
-  const morphSpring = reduced ? { duration: 0 } : spring({ animation }, 0.42, 0.24);
-  const shellTransition = reduced
-    ? { duration: 0 }
-    : {
-        ...morphSpring,
-        opacity: panelOpen
-          ? { duration: 0.08 / Math.max(0.25, animation.speed) }
-          : { duration: 0.18 / Math.max(0.25, animation.speed), delay: 0.14 / Math.max(0.25, animation.speed) },
-      };
+  const anim = { animation };
+  const resizeCardSpring = reduced ? { duration: 0 } : coloros.resizeCard(anim, expanding);
+  const resizeRadiusSpring = reduced ? { duration: 0 } : coloros.resizeRadius(anim);
+  const dragHoverSpring = reduced ? { duration: 0 } : coloros.dragHover(anim);
+  const moreRow = Math.floor(directCount / Math.max(1, geo.cols));
+  const moreCol = directCount % Math.max(1, geo.cols);
+  const moreWaveSpring = reduced ? { duration: 0 } : coloros.resizeIconWave(anim, moreRow, moreCol, expanding);
 
   const onCardPointerDown = (e: React.PointerEvent) => {
     e.stopPropagation();
@@ -132,19 +151,19 @@ export function LargeFolder({ id, g, pl, moving }: { id: string; g: GridInfo; pl
       data-selected={selected}
       data-drop={into}
       data-moving={moving}
+      data-morph-hidden={morphHidden || undefined}
       data-wiggle={jiggle || undefined}
       initial={false}
       animate={{
         width: geo.w,
         height: geo.h,
-        opacity: panelOpen ? 0 : moving ? 0.45 : 1,
-        scale: panelOpen ? 0.96 : 1,
       }}
-      transition={shellTransition}
+      transition={resizeCardSpring}
       style={{
         left: geo.inset,
         top: geo.inset,
-        pointerEvents: panelOpen ? "none" : undefined,
+        opacity: morphHidden ? 0 : moving ? 0.45 : 1,
+        pointerEvents: morphHidden ? "none" : undefined,
         ...(phase && { ["--jd" as string]: phase.delay, ["--jt" as string]: phase.duration }),
       }}
       onContextMenu={(e) => {
@@ -163,17 +182,20 @@ export function LargeFolder({ id, g, pl, moving }: { id: string; g: GridInfo; pl
           borderRadius: radius,
           scale: into ? 1.045 : 1,
         }}
-        whileHover={reduced || into || moving || jiggle ? undefined : { scale: 1.012 }}
-        whileTap={reduced || moving || jiggle ? undefined : { scale: 0.975 }}
-        transition={iosSpring}
+        whileHover={reduced || into || moving || jiggle || morphHidden ? undefined : { scale: 1.008 }}
+        transition={{
+          height: resizeCardSpring,
+          borderRadius: resizeRadiusSpring,
+          scale: dragHoverSpring,
+        }}
         onPointerDown={onCardPointerDown}
       >
         <motion.div
           key={reduced ? 0 : bump}
           className="large-card-inner"
-          initial={bump && !reduced ? { scale: 1.08 } : false}
+          initial={bump && !reduced ? { scale: 1.06 } : false}
           animate={{ scale: 1 }}
-          transition={reduced ? { duration: 0 } : { type: "spring", duration: 0.45, bounce: 0.42 }}
+          transition={reduced ? { duration: 0 } : coloros.openFlight(anim)}
         >
           {look.icon ? (
             <img
@@ -206,12 +228,18 @@ export function LargeFolder({ id, g, pl, moving }: { id: string; g: GridInfo; pl
                 gap: geo.gap,
               }}
             >
-              {direct.map((entry) =>
-                entry.kind === "desk" ? (
+              {direct.map((entry, idx) => {
+                const row = Math.floor(idx / Math.max(1, geo.cols));
+                const col = idx % Math.max(1, geo.cols);
+                return entry.kind === "desk" ? (
                   <LargeDeskSlot
                     key={entry.id}
+                    folderId={id}
                     id={entry.id}
                     folder={folder}
+                    row={row}
+                    col={col}
+                    expanding={expanding}
                     slotSize={geo.slotSize}
                     iconSize={geo.iconSize}
                     dragged={!!hiddenIds?.has(entry.id)}
@@ -219,21 +247,27 @@ export function LargeFolder({ id, g, pl, moving }: { id: string; g: GridInfo; pl
                 ) : (
                   <LargeLiveSlot
                     key={entry.item.id}
+                    folderId={id}
                     item={entry.item}
+                    row={row}
+                    col={col}
+                    expanding={expanding}
                     slotSize={geo.slotSize}
                     iconSize={geo.iconSize}
                   />
-                ),
-              )}
+                );
+              })}
               {hasOverflow && (
                 <motion.button
+                  ref={moreRef}
+                  layout={reduced ? false : "position"}
                   type="button"
                   className="large-more"
                   style={{ width: geo.slotSize, height: geo.slotSize, borderRadius: Math.max(10, Math.round(geo.slotSize * 0.25)) }}
                   title={folder.name}
-                  whileHover={reduced ? undefined : { scale: 1.09 }}
-                  whileTap={reduced ? undefined : { scale: 0.86 }}
-                  transition={iosSpring}
+                  whileHover={reduced ? undefined : { scale: 1.06 }}
+                  whileTap={reduced ? undefined : { scale: 0.85, transition: coloros.iconPress(anim) }}
+                  transition={moreWaveSpring}
                   onPointerDown={stop}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -296,14 +330,22 @@ export function LargeFolder({ id, g, pl, moving }: { id: string; g: GridInfo; pl
 }
 
 function LargeDeskSlot({
+  folderId,
   id,
   folder,
+  row,
+  col,
+  expanding,
   slotSize,
   iconSize,
   dragged,
 }: {
+  folderId: string;
   id: string;
   folder: VirtualFolder;
+  row: number;
+  col: number;
+  expanding: boolean;
   slotSize: number;
   iconSize: number;
   dragged: boolean;
@@ -312,9 +354,16 @@ function LargeDeskSlot({
   const animation = useAnimation();
   const reduced = useReducedMotion();
   const [pulse, setPulse] = useState(0);
+  const iconRef = useRef<HTMLDivElement>(null);
   const isChildFolder = isFolderId(id);
   const canDrag = folder.kind !== "frequent";
-  const slotSpring = reduced ? { duration: 0 } : spring({ animation }, 0.3, 0.36);
+  const anim = { animation };
+  const waveSpring = reduced ? { duration: 0 } : coloros.resizeIconWave(anim, row, col, expanding);
+
+  useEffect(() => {
+    registerLargeSlot(folderId, id, iconRef.current);
+    return () => registerLargeSlot(folderId, id, null);
+  }, [folderId, id]);
 
   const launch = () => {
     setPulse((n) => n + 1);
@@ -330,9 +379,9 @@ function LargeDeskSlot({
       style={{ width: slotSize, height: slotSize }}
       initial={reduced ? false : { opacity: 0, scale: 0.72 }}
       animate={{ opacity: dragged ? 0.25 : 1, scale: 1 }}
-      whileHover={reduced || dragged ? undefined : { scale: 1.09 }}
-      whileTap={reduced || dragged ? undefined : { scale: 0.86 }}
-      transition={slotSpring}
+      whileHover={reduced || dragged ? undefined : { scale: 1.07 }}
+      whileTap={reduced || dragged ? undefined : { scale: 0.85, transition: coloros.iconPress(anim) }}
+      transition={waveSpring}
       onPointerDown={(e) => {
         e.stopPropagation();
         if (e.button !== 0) return;
@@ -350,12 +399,13 @@ function LargeDeskSlot({
       }}
     >
       <motion.div
+        ref={iconRef}
         key={reduced ? 0 : pulse}
         className="large-slot-icon"
         style={{ width: iconSize, height: iconSize }}
-        initial={pulse && !reduced ? { scale: 0.86 } : false}
+        initial={pulse && !reduced ? { scale: 0.85 } : false}
         animate={{ scale: 1 }}
-        transition={reduced ? { duration: 0 } : { type: "spring", duration: 0.38, bounce: 0.45 }}
+        transition={reduced ? { duration: 0 } : coloros.openFlight(anim)}
       >
         {isChildFolder ? <FolderGlyph folderId={id} size={iconSize} /> : <ItemImage id={id} size={iconSize} plate />}
       </motion.div>
@@ -363,11 +413,34 @@ function LargeDeskSlot({
   );
 }
 
-function LargeLiveSlot({ item, slotSize, iconSize }: { item: DesktopItem; slotSize: number; iconSize: number }) {
+function LargeLiveSlot({
+  folderId,
+  item,
+  row,
+  col,
+  expanding,
+  slotSize,
+  iconSize,
+}: {
+  folderId: string;
+  item: DesktopItem;
+  row: number;
+  col: number;
+  expanding: boolean;
+  slotSize: number;
+  iconSize: number;
+}) {
   const animation = useAnimation();
   const reduced = useReducedMotion();
   const [pulse, setPulse] = useState(0);
-  const slotSpring = reduced ? { duration: 0 } : spring({ animation }, 0.3, 0.36);
+  const iconRef = useRef<HTMLDivElement>(null);
+  const anim = { animation };
+  const waveSpring = reduced ? { duration: 0 } : coloros.resizeIconWave(anim, row, col, expanding);
+
+  useEffect(() => {
+    registerLargeSlot(folderId, item.id, iconRef.current);
+    return () => registerLargeSlot(folderId, item.id, null);
+  }, [folderId, item.id]);
 
   return (
     <motion.div
@@ -378,9 +451,9 @@ function LargeLiveSlot({ item, slotSize, iconSize }: { item: DesktopItem; slotSi
       style={{ width: slotSize, height: slotSize }}
       initial={reduced ? false : { opacity: 0, scale: 0.72 }}
       animate={{ opacity: 1, scale: 1 }}
-      whileHover={reduced ? undefined : { scale: 1.09 }}
-      whileTap={reduced ? undefined : { scale: 0.86 }}
-      transition={slotSpring}
+      whileHover={reduced ? undefined : { scale: 1.07 }}
+      whileTap={reduced ? undefined : { scale: 0.85, transition: coloros.iconPress(anim) }}
+      transition={waveSpring}
       onPointerDown={(e) => {
         e.stopPropagation();
         if (e.button !== 0 || jiggling()) return;
@@ -392,12 +465,13 @@ function LargeLiveSlot({ item, slotSize, iconSize }: { item: DesktopItem; slotSi
       onDoubleClick={stop}
     >
       <motion.div
+        ref={iconRef}
         key={reduced ? 0 : pulse}
         className="large-slot-icon"
         style={{ width: iconSize, height: iconSize }}
-        initial={pulse && !reduced ? { scale: 0.86 } : false}
+        initial={pulse && !reduced ? { scale: 0.85 } : false}
         animate={{ scale: 1 }}
-        transition={reduced ? { duration: 0 } : { type: "spring", duration: 0.38, bounce: 0.45 }}
+        transition={reduced ? { duration: 0 } : coloros.openFlight(anim)}
       >
         <LiveImage item={item} size={iconSize} />
       </motion.div>

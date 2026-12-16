@@ -19,6 +19,7 @@ import {
 import { collectSmart, newItemIds, recordOpen as countOpen, smartChanged } from "../layout/smart";
 import { applyTheme, DEFAULT_SETTINGS, normalizeSettings } from "../settings";
 import type { DesktopItem, Environment, Layout, Placement, Quiet, Settings, WallpaperInfo } from "../types";
+import type { LargeFolderSnapshot } from "./registry";
 import { playSound } from "./sounds";
 
 // ---------------------------------------------------------------- types
@@ -42,6 +43,8 @@ export type PanelState = {
   origin: { x: number; y: number; w: number; h: number } | null; // window coords of the folder tile
   /** the tile the panel grows from when it is not stack[0]'s (a group inside a fence) */
   from?: string;
+  /** captured large-folder card & per-icon preview slots for ColorOS shared-element morphing */
+  largeSnapshot?: LargeFolderSnapshot | null;
   editTitle: boolean;
   dir: 1 | -1;
   openedAt: number;
@@ -72,6 +75,8 @@ type DeskState = {
   pages: Record<string, number>;
   selection: Set<string>;
   panel: PanelState | null;
+  /** large-folder id whose panel is mid-close flight so its desktop card stays hidden until touchdown */
+  closingLargeId: string | null;
   dialog: DialogState;
   rename: RenameState;
   toasts: Toast[];
@@ -94,6 +99,7 @@ export const useDesk = create<DeskState>(() => ({
   pages: {},
   selection: new Set(),
   panel: null,
+  closingLargeId: null,
   dialog: null,
   rename: null,
   toasts: [],

@@ -17,6 +17,13 @@ export function MonitorSurface({ g }: { g: GridInfo }) {
   const placements = useDesk((s) => s.layout.placements);
   const layout = useDesk((s) => s.layout);
   const showIcons = useDesk((s) => s.settings.behavior.showIcons);
+  const quiet = useDesk((s) => s.quiet.game || s.quiet.battery);
+  const panelDepth = useDesk(
+    (s) =>
+      !!s.panel &&
+      s.panel.monitorId === g.monitorId &&
+      s.layout.folders[s.panel.stack[0]]?.display !== "stack",
+  );
   const animation = useAnimation();
   const reduced = useReducedMotion();
   const page = useDesk((s) => s.pages[g.monitorId] ?? 0);
@@ -60,6 +67,17 @@ export function MonitorSurface({ g }: { g: GridInfo }) {
   const hidden = useMemo(() => new Set(dragIds ?? []), [dragIds]);
   // View ▸ Show desktop icons / double-click: the icons fade, then stop taking the pointer
   const fade = reduced ? 0 : Math.round(220 / animation.speed);
+  // ColorOS FolderAnimUtil workspace depth pullback: 0.955 scale & subtle dim on open (300ms / 400ms)
+  const depthActive = showIcons && panelDepth && !reduced && !quiet;
+  const depthMs = Math.round((depthActive ? 300 : 400) / Math.max(0.25, animation.speed));
+  const depthEase = depthActive ? "cubic-bezier(0.1, 0, 0.1, 1)" : "cubic-bezier(0.3, 0, 0, 1)";
+  const trackTransition = reduced
+    ? undefined
+    : [
+        `transform ${depthMs}ms ${depthEase}`,
+        `opacity ${depthActive ? depthMs : fade}ms ${depthActive ? depthEase : "ease"}`,
+        `visibility 0s linear ${showIcons ? 0 : fade}ms`,
+      ].join(", ");
 
   return (
     <div className="monitor" style={{ left: g.left, top: g.top, width: g.width, height: g.height }}>
@@ -67,8 +85,11 @@ export function MonitorSurface({ g }: { g: GridInfo }) {
         className="page-track"
         style={{
           visibility: showIcons ? undefined : "hidden",
-          opacity: showIcons ? undefined : 0,
-          transition: fade ? `opacity ${fade}ms ease, visibility 0s linear ${showIcons ? 0 : fade}ms` : undefined,
+          opacity: !showIcons ? 0 : depthActive ? 0.78 : undefined,
+          transform: depthActive ? "scale(0.955)" : undefined,
+          transformOrigin: "center center",
+          transition: trackTransition,
+          willChange: depthActive ? "transform, opacity" : undefined,
           perspective: pagePerspective(mode, g.width),
         }}
       >
