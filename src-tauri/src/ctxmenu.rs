@@ -220,7 +220,7 @@ unsafe fn ui_object<T: Interface>(paths: &[String], hwnd: HWND) -> Result<T, Str
     let pidls: Vec<(String, shell::Pidl)> =
         paths.iter().filter_map(|p| shell::parse_pidl(p).ok().map(|pidl| (p.clone(), pidl))).collect();
     let Some((first_path, first)) = pidls.first() else {
-        return Err(crate::lang::t("item not found", "öğe bulunamadı").into());
+        return Err(crate::lang::t("item not found", "öğe bulunamadı", "找不到项目").into());
     };
     let mut last: *mut ITEMIDLIST = std::ptr::null_mut();
     let folder: IShellFolder = SHBindToParent(first.0, Some(&mut last)).map_err(|e| e.message())?;
@@ -284,7 +284,7 @@ unsafe fn build_new_menu() -> Result<NewMenu, String> {
     let sub = GetSubMenu(menu, 0);
     if sub.is_invalid() {
         let _ = DestroyMenu(menu);
-        return Err(crate::lang::t("the New menu is empty", "Yeni menüsü boş").into());
+        return Err(crate::lang::t("the New menu is empty", "Yeni menüsü boş", "“新建”菜单为空").into());
     }
     // the handler fills its submenu only when it is about to open
     if let Ok(cm3) = cm.cast::<IContextMenu3>() {
@@ -517,9 +517,9 @@ pub fn invoke_new(id: u32) -> Result<(), String> {
         }
         NEW_MENU.with(|n| {
             let n = n.borrow();
-            let m = n.as_ref().ok_or(crate::lang::t("there is no New menu", "Yeni menüsü yok"))?;
+            let m = n.as_ref().ok_or(crate::lang::t("there is no New menu", "Yeni menüsü yok", "没有“新建”菜单"))?;
             if !(NEW_FIRST..=NEW_LAST).contains(&id) {
-                return Err(crate::lang::t("invalid item", "geçersiz öğe").to_string());
+                return Err(crate::lang::t("invalid item", "geçersiz öğe", "无效项目").to_string());
             }
             invoke_offset(&m.cm, (id - NEW_FIRST) as usize, hwnd, None)
         })
@@ -533,12 +533,12 @@ pub fn open_with(paths: Vec<String>, index: Option<usize>) -> Result<(), String>
             match index {
                 Some(i) => {
                     ensure_open_with(s, hwnd);
-                    let h = s.open_with.as_ref().and_then(|l| l.get(i)).ok_or(crate::lang::t("app not found", "uygulama bulunamadı"))?;
-                    let data = s.data.as_ref().ok_or(crate::lang::t("item not found", "öğe bulunamadı"))?;
+                    let h = s.open_with.as_ref().and_then(|l| l.get(i)).ok_or(crate::lang::t("app not found", "uygulama bulunamadı", "找不到应用"))?;
+                    let data = s.data.as_ref().ok_or(crate::lang::t("item not found", "öğe bulunamadı", "找不到项目"))?;
                     h.Invoke(data).map_err(|e| e.message())
                 }
                 None => {
-                    let file = HSTRING::from(s.paths.first().ok_or(crate::lang::t("no item", "öğe yok"))?.as_str());
+                    let file = HSTRING::from(s.paths.first().ok_or(crate::lang::t("no item", "öğe yok", "没有项目"))?.as_str());
                     let info = OPENASINFO {
                         pcszFile: PCWSTR(file.as_ptr()),
                         pcszClass: PCWSTR::null(),

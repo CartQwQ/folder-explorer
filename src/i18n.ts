@@ -1,6 +1,7 @@
 // All UI strings. Keep every user-visible text here: Turkish below, English in i18n.en.ts (same keys).
 
 import { en } from "./i18n.en";
+import { zh } from "./i18n.zh";
 import type { Language } from "./types";
 
 const tr = {
@@ -666,15 +667,15 @@ const tr = {
 
 export type Dict = typeof tr;
 
-let current: Language = "en";
+let current: Language = "zh";
 /** The active language's strings. main.tsx picks it before a view renders; a change reloads the windows. */
-export let t: Dict = en;
+export let t: Dict = zh;
 
 export function setLanguage(lang: Language) {
   current = lang;
-  t = lang === "tr" ? tr : en;
+  t = lang === "tr" ? tr : lang === "zh" ? zh : en;
 }
 
 export const language = () => current;
 /** BCP 47 tag for Intl and toLocale* calls. */
-export const locale = () => (current === "tr" ? "tr-TR" : "en-US");
+export const locale = () => (current === "tr" ? "tr-TR" : current === "zh" ? "zh-CN" : "en-US");

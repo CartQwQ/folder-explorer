@@ -188,6 +188,7 @@ function Appearance({ s, update }: SecProps) {
           <Seg
             value={s.language}
             options={[
+              { v: "zh", label: "简体中文" },
               { v: "en", label: "English" },
               { v: "tr", label: "Türkçe" },
             ]}

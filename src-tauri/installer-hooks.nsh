@@ -15,7 +15,7 @@
 Var FeStoredLanguage
 !macroundef MUI_LANGDLL_DISPLAY
 !macro MUI_LANGDLL_DISPLAY
-  StrCpy $LANGUAGE 1033
+  StrCpy $LANGUAGE 2052
   ReadRegStr $FeStoredLanguage HKCU "${MANUPRODUCTKEY}" "Installer Language"
   StrCmp $FeStoredLanguage "" +2
     StrCpy $LANGUAGE $FeStoredLanguage
@@ -47,6 +47,8 @@ Function StartWithWindowsShow
   ; picked at run time: a LangString would need the languages, which come after this file
   ${If} $LANGUAGE == 1055
     StrCpy $0 "Bilgisayar açılınca Folder Explorer'ı da başlat"
+  ${ElseIf} $LANGUAGE == 2052
+    StrCpy $0 "开机时自动启动 Folder Explorer"
   ${Else}
     StrCpy $0 "Start Folder Explorer when Windows starts"
   ${EndIf}
@@ -80,6 +82,8 @@ FunctionEnd
     ; the language picked for the installer becomes the app's
     ${If} $LANGUAGE == 1055
       ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --start-with-windows $StartWithWindows --language tr'
+    ${ElseIf} $LANGUAGE == 2052
+      ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --start-with-windows $StartWithWindows --language zh'
     ${Else}
       ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --start-with-windows $StartWithWindows --language en'
     ${EndIf}

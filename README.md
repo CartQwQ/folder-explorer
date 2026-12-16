@@ -7,23 +7,25 @@
 **Phone-style folders for your Windows 11 desktop.**<br>
 Drop one icon on another to make a group, the way you would on a phone. Your files never move.
 
-[**Download**](https://github.com/Cafunw/folder-explorer/releases/latest) · [Features](#features) · [Uninstall](#uninstall-and-getting-your-desktop-back) · [Build from source](#build-from-source) · [Türkçe](README.tr.md)
+[**Download**](https://github.com/CartQwQ/folder-explorer/releases/latest) · [Features](#features) · [Uninstall](#uninstall-and-getting-your-desktop-back) · [Build from source](#build-from-source) · [简体中文](README.zh.md) · [Türkçe](README.tr.md)
 
-[![Latest release](https://img.shields.io/github/v/release/Cafunw/folder-explorer)](https://github.com/Cafunw/folder-explorer/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/Cafunw/folder-explorer/total)](https://github.com/Cafunw/folder-explorer/releases)
+[![Latest release](https://img.shields.io/github/v/release/CartQwQ/folder-explorer)](https://github.com/CartQwQ/folder-explorer/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/CartQwQ/folder-explorer/total)](https://github.com/CartQwQ/folder-explorer/releases)
 ![Windows 11 x64](https://img.shields.io/badge/Windows%2011-x64-0078D4)
-[![CI](https://github.com/Cafunw/folder-explorer/actions/workflows/ci.yml/badge.svg)](https://github.com/Cafunw/folder-explorer/actions/workflows/ci.yml)
+[![CI](https://github.com/CartQwQ/folder-explorer/actions/workflows/ci.yml/badge.svg)](https://github.com/CartQwQ/folder-explorer/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 <img src="docs/media/promo.gif" width="800" alt="Animated overview: icons are dropped onto each other to form a Games group, the group opens like a phone folder, then the main features and the logo appear">
 
 </div>
 
+> **Simplified Chinese Fork**: Based on [Cafunw/folder-explorer](https://github.com/Cafunw/folder-explorer), adding full Simplified Chinese (`zh`) localization aligned with Windows 11 MUI terminology (interface, tray menu, Windows *New ▸* menu, Settings search, and NSIS installer).
+
 Folder Explorer draws its own desktop on top of your wallpaper and hides Explorer's icons while it runs. Groups, fences and headings live only in Folder Explorer's layout file, so nothing is moved on disk and Windows' own desktop comes back as soon as you quit.
 
 ## Download
 
-1. Get **`Folder.Explorer_<version>_x64-setup.exe`** from the [latest release](https://github.com/Cafunw/folder-explorer/releases/latest) and run it. It installs for your user only, no administrator rights needed. The installer speaks English and Turkish, and the app starts in the language you pick there (change it any time in *Settings ▸ Appearance*).
+1. Get **`Folder.Explorer_<version>_x64-setup.exe`** from the [latest release](https://github.com/CartQwQ/folder-explorer/releases/latest) and run it. It installs for your user only, no administrator rights needed. The installer speaks Simplified Chinese, English, and Turkish, and the app starts in the language you pick there (change it any time in *Settings ▸ Appearance*).
 2. The installer isn't code-signed yet, so Windows may show *"Windows protected your PC"*. Click **More info → Run anyway**. Every release lists the installer's SHA-256, and you can always [build it yourself](#build-from-source).
 
 Requires Windows 11 (x64). WebView2 is already part of Windows 11. New versions are offered in the app itself; nothing is installed until you click *Install*.

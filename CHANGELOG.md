@@ -4,6 +4,11 @@ Changes you'll notice in Folder Explorer. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- Simplified Chinese (`zh`) interface and installer language, aligned with official Windows 11 Simplified Chinese MUI terminology (now the default). English and Turkish remain available in *Settings ▸ Appearance ▸ Language* and in the NSIS installer.
+- Simplified Chinese support for the tray menu, Windows *New ▸* shell entry, Rust backend error/status messages, calculator number formatting, and Windows 11 Settings search pages.
+
 ## [0.3.7] - 2026-11-07
 
 ### Fixed
@@ -104,7 +109,7 @@ The first tracked version. Every earlier build said "0.1.0" whatever it containe
 - No console window flashes from *New ▸* or at start.
 - Slow network shortcuts don't hold up the wallpaper and previews; desktop refreshes that change nothing aren't redrawn or saved; hidden windows use less memory.
 
-[Unreleased]: https://github.com/Cafunw/folder-explorer/compare/v0.3.7...HEAD
+[Unreleased]: https://github.com/CartQwQ/folder-explorer/compare/v0.3.7...HEAD
 [0.3.7]: https://github.com/Cafunw/folder-explorer/compare/v0.3.6...v0.3.7
 [0.3.6]: https://github.com/Cafunw/folder-explorer/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/Cafunw/folder-explorer/compare/v0.3.4...v0.3.5

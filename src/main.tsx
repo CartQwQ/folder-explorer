@@ -25,8 +25,11 @@ const load: () => Promise<ComponentType> =
       ? () => import("./settings/SettingsView").then((m) => m.SettingsView)
       : () => import("./desktop/DesktopView").then((m) => m.DesktopView);
 
-// same rule as normalizeSettings: anything but "tr" is English
-const langOf = (s: unknown): Language => ((s as { language?: unknown } | null)?.language === "tr" ? "tr" : "en");
+// same rule as normalizeSettings: "en" or "tr", otherwise Simplified Chinese
+const langOf = (s: unknown): Language => {
+  const l = (s as { language?: unknown } | null)?.language;
+  return l === "tr" ? "tr" : l === "en" ? "en" : "zh";
+};
 
 // the language is set before a view module loads (some read strings at load); a change reloads every window
 api

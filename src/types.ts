@@ -184,11 +184,11 @@ export type WallpaperSpec = {
   dim: number; // 0..0.8
 };
 
-export type Language = "en" | "tr";
+export type Language = "en" | "tr" | "zh";
 
 export type Settings = {
   version: 1;
-  language: Language; // UI language (English by default)
+  language: Language; // UI language (Simplified Chinese by default)
   theme: ThemeMode;
   accent: string;
   wallpaper: WallpaperSpec & {

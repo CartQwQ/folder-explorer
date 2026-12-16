@@ -4,7 +4,7 @@ version = "0.3.7"
 description = "Telefon tarzı klasörlerle masaüstü"
 authors = ["Folder Explorer"]
 license = "MIT"
-repository = "https://github.com/Cafunw/folder-explorer"
+repository = "https://github.com/CartQwQ/folder-explorer"
 edition = "2021"
 
 [lib]
