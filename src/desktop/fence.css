@@ -332,3 +332,193 @@
 .heading[data-selected="true"] .heading-resize {
   opacity: 1;
 }
+
+/* ------------------------------------------------------------ phone-style large folders */
+
+.large-folder {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #fff;
+  user-select: none;
+  transition: opacity 140ms ease;
+}
+
+.large-folder[data-moving="true"] {
+  opacity: 0.45;
+}
+
+.large-folder[data-wiggle="true"] .large-card {
+  animation: jiggle var(--jt, 280ms) ease-in-out var(--jd, 0ms) infinite alternate;
+}
+
+.large-card {
+  position: relative;
+  width: 100%;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  cursor: pointer;
+  outline: 2px solid transparent;
+  outline-offset: 1px;
+  transition: outline-color 140ms ease, box-shadow 160ms ease;
+}
+
+.large-card-inner {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+
+:root[data-quiet] .large-card {
+  backdrop-filter: none !important;
+}
+
+.large-folder[data-selected="true"] .large-card {
+  outline-color: color-mix(in srgb, var(--accent) 78%, transparent);
+}
+
+.large-folder[data-drop="true"] .large-card {
+  outline-color: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 0 0 5px var(--accent-soft) !important;
+}
+
+.large-custom-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.large-grid {
+  display: grid;
+  align-content: center;
+  justify-content: center;
+}
+
+.large-slot {
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.large-slot:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.large-slot-icon {
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.large-slot-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.large-slot-icon .item-plate {
+  width: 100%;
+  height: 100%;
+}
+
+.large-more {
+  display: grid;
+  place-items: center;
+  padding: 12%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.large-more:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.large-more-grid {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  gap: 8%;
+}
+
+.large-more-mini {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 22%;
+}
+
+.large-more-mini img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.large-empty {
+  padding: 8px;
+  color: rgba(255, 255, 255, 0.58);
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.large-lock {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.large-resize {
+  border-bottom-right-radius: 6px;
+}
+
+.large-folder:hover .large-resize,
+.large-folder[data-selected="true"] .large-resize {
+  opacity: 0.9;
+}
+
+.large-label {
+  width: 100%;
+  margin-top: 4px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: #fff;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.78), 0 0 6px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+.large-rename {
+  width: calc(100% - 12px);
+  margin-top: 3px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: rgba(20, 20, 24, 0.92);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  outline: none;
+}

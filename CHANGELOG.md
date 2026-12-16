@@ -4,6 +4,12 @@ Changes you'll notice in Folder Explorer. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- Phone-style **Large Folder** (`2×2`, `3×3`, or resizable multi-cell span) with a rounded frosted-glass card, direct single-click app launching, drag-out and drag-in support, and a 2×2 mini "more" slot when items exceed the grid.
+- Quick **Folder size** submenu in the group right-click menu (`1×1`, `2×2`, `3×3`, `Fence`) and *Large folder* option in group display settings.
+- iOS-style spring physics for large folders: smooth size/corner morphing, hover/tap bounce, drop-target scaling, item reorder spring transitions, and seamless morph open/close into the expanded iOS folder panel.
+
 ## [0.3.8] - 2026-12-16
 
 ### Added

@@ -4,7 +4,7 @@ import { motionValue } from "motion/react";
 import { create } from "zustand";
 import { api } from "../api";
 import { t } from "../i18n";
-import { FENCE_TITLE, fenceGeometry, fenceHit, fenceOf, isBlock, isFence, slotAt, snapMove, snapResize } from "../layout/blocks";
+import { FENCE_TITLE, fenceGeometry, fenceHit, fenceOf, isBlock, isFence, isLarge, slotAt, snapMove, snapResize } from "../layout/blocks";
 import { cellAt, cellKey, cellXY, gridAt, iconBox, ICON_TOP, primaryGrid, type GridInfo } from "../layout/grid";
 import {
   acceptsDrops,
@@ -113,6 +113,7 @@ type Session = {
   fence: string | null; // the fence the dragged icon came from
   gapFence: string | null; // the fence whose body the pointer is over
   fenceGap: number; // reorder slot inside that fence
+  onClick?: () => void; // optional single-click action (used by large-folder quick-launch tiles)
 };
 
 let s: Session | null = null;
@@ -139,7 +140,7 @@ function orderedSelection(primary: string): string[] {
   return [primary, ...ids.filter((i) => i !== primary)];
 }
 
-export function beginIconPointer(e: React.PointerEvent, id: string, fromPanel: boolean) {
+export function beginIconPointer(e: React.PointerEvent, id: string, fromPanel: boolean, onClick?: () => void) {
   if (e.button !== 0 || s) return;
   const st = desk();
   if (st.rename?.id === id) return;
@@ -172,6 +173,7 @@ export function beginIconPointer(e: React.PointerEvent, id: string, fromPanel: b
     fence: fromPanel ? null : fenceOf(st.layout, id),
     gapFence: null,
     fenceGap: -1,
+    onClick,
   };
   window.addEventListener("pointermove", onMove, true);
   window.addEventListener("pointerup", onUp, true);
@@ -285,6 +287,7 @@ function onUp(e: PointerEvent) {
   if (!s.started) {
     const id = s.id;
     const ctrl = s.ctrl;
+    const onClick = s.onClick;
     detach();
     s = null;
     const st = desk();
@@ -296,9 +299,13 @@ function onUp(e: PointerEvent) {
     } else {
       useDesk.setState({ selection: new Set([id]) });
       // the long press that started the icon edit mode does not open the group under it
-      if (isFolderId(id) && !takeLongPress(e.pointerId)) {
-        if (st.panel && st.panel.stack.length > 0 && st.layout.folders[id] && currentPanelFolder() !== id) panelEnter(id);
-        else if (!st.panel) openFolder(id);
+      if (!takeLongPress(e.pointerId)) {
+        if (isFolderId(id)) {
+          if (st.panel && st.panel.stack.length > 0 && st.layout.folders[id] && currentPanelFolder() !== id) panelEnter(id);
+          else if (!st.panel) openFolder(id);
+        } else if (onClick && !jiggling()) {
+          onClick();
+        }
       }
     }
     return;
@@ -435,8 +442,9 @@ function evaluateDesktop(x: number, y: number) {
     hover(`cell:${c}:${r}`);
     return setDrag({ target: cellTarget(null) });
   }
-  // every cell a fence covers is the fence; a heading's cells send the icon to the nearest free one
+  // every cell a fence or large folder covers is that group; a heading's cells send the icon to the nearest free one
   if (isFence(layout, occupant)) return evaluateFence(occupant, g, lx, ly, wasInFence);
+  if (isLarge(layout, occupant)) return setDrag({ target: groupTarget(occupant, openFolder) });
   if (isHeadingId(occupant)) {
     hover(`cell:${c}:${r}`);
     return setDrag({ target: cellTarget(null) });
@@ -834,7 +842,7 @@ function marqUpdate(x: number, y: number) {
       cy = g.top + geo.y;
       w = geo.w;
       h = FENCE_TITLE;
-    } else if (isHeadingId(id)) {
+    } else if (isLarge(layout, id) || isHeadingId(id)) {
       w = spanOf(pl).w * g.cellW - 8;
       h = spanOf(pl).h * g.cellH - 4;
     }
@@ -895,6 +903,7 @@ type BlockSession = {
   warned: boolean;
   edge: string;
   edgeTimer: number;
+  onClick?: () => void;
 };
 
 let bs: BlockSession | null = null;
@@ -909,7 +918,7 @@ const setBlock = (b: BlockPreview | null) => {
  * `resize-x`, only the width). Snaps to whole cells, previews live (`useDrag.block`) and commits
  * once on release; a click without moving selects it.
  */
-export function beginBlockPointer(e: React.PointerEvent, id: string, mode: BlockSession["mode"]) {
+export function beginBlockPointer(e: React.PointerEvent, id: string, mode: BlockSession["mode"], onClick?: () => void) {
   if (e.button !== 0 || s || bs || marq) return;
   const st = desk();
   const pl = st.layout.placements[id];
@@ -936,6 +945,7 @@ export function beginBlockPointer(e: React.PointerEvent, id: string, mode: Block
     warned: false,
     edge: "",
     edgeTimer: 0,
+    onClick,
   };
   window.addEventListener("pointermove", blockMove, true);
   window.addEventListener("pointerup", blockUp, true);
@@ -1032,13 +1042,14 @@ function blockCancel(e: PointerEvent) {
 function blockUp(e: PointerEvent) {
   if (!bs || e.pointerId !== bs.pointerId) return;
   if (!bs.started) {
-    const { id, ctrl, mode } = bs;
+    const { id, ctrl, mode, onClick } = bs;
     blockEnd(false);
     if (mode !== "move") return;
     const sel = new Set(ctrl ? desk().selection : []);
     if (ctrl && sel.has(id)) sel.delete(id);
     else sel.add(id);
     useDesk.setState({ selection: sel });
+    if (!ctrl && onClick && !jiggling() && !takeLongPress(e.pointerId)) onClick();
     return;
   }
   blockEnd(true);

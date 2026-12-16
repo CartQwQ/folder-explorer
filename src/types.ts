@@ -101,6 +101,7 @@ export type GroupKind =
 /** How a group is shown. */
 export type GroupDisplay =
   | "panel" // opens as a panel (default)
+  | "large" // phone-style large folder tile on the desktop, spans placement.w × h cells
   | "fence" // always open box on the desktop, spans placement.w × h cells
   | "stack" // fans out from its tile
   | "tabs"; // child groups are tabs

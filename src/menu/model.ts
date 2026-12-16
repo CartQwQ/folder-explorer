@@ -42,13 +42,29 @@ export function headingMenu(h: { style: "title" | "divider"; align: "left" | "ce
   ];
 }
 
-/** A group tile's or a fence's popup ("group:<action>"); a fence is always open, so it folds instead. */
-export function groupMenu(fence: boolean, collapsed = false): OwnItem[] {
+export type GroupSizeState = "small" | "large-2x2" | "large-3x3" | "large-other" | "fence";
+
+/** A group tile's, large folder's, or fence's popup ("group:<action>"); a fence is always open, so it folds instead. */
+export function groupMenu(fence: boolean, collapsed = false, size?: GroupSizeState): OwnItem[] {
   return [
     fence
       ? { id: "group:collapse", text: collapsed ? t.fence.expand : t.fence.collapse }
       : { id: "group:open", text: `${t.cm.open}\t${t.cm.hintOpen}` },
     { id: "group:rename", text: `${t.cm.rename}\t${t.cm.hintRename}` },
+    ...(size
+      ? [
+          {
+            id: "group:size",
+            text: t.cm.folderSize,
+            items: [
+              { id: "group:size:small", text: t.cm.sizeSmall, radio: true, checked: size === "small" },
+              { id: "group:size:2x2", text: t.cm.sizeLarge2, radio: true, checked: size === "large-2x2" },
+              { id: "group:size:3x3", text: t.cm.sizeLarge3, radio: true, checked: size === "large-3x3" },
+              { id: "group:size:fence", text: t.cm.sizeFence, radio: true, checked: size === "fence" },
+            ],
+          },
+        ]
+      : []),
     { id: "group:settings", text: `${t.cm.groupSettings}\t${t.cm.hintSettings}` },
     { id: "", text: "", sep: true },
     { id: "group:dissolve", text: fence ? t.fence.dissolve : t.ungroup },

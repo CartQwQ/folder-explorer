@@ -16,13 +16,15 @@ import {
   freeRun,
   isBlock,
   isFence,
+  isLarge,
+  largeFolderGeometry,
   setCollapsed,
   slotAt,
   snapMove,
   snapResize,
 } from "./blocks";
 import { coveredKeys, type GridInfo, type GridMap } from "./grid";
-import { emptyLayout, moveToCell, normalizeLayout, occupancy } from "./model";
+import { emptyLayout, moveToCell, normalizeLayout, occupancy, setLargeFolder, updateFolder } from "./model";
 
 const g: GridInfo = {
   monitorId: "M",
@@ -212,5 +214,51 @@ describe("moving and resizing blocks", () => {
     expect(snapResize(l, grids, "v:f", 5000, 5000)).toBeNull();
     expect(snapResize(l, grids, "v:f", 500, 999, "x")).toEqual({ w: 3, h: 2 });
     expect(snapResize(l, grids, "nope", 0, 0)).toBeNull();
+  });
+});
+
+describe("phone-style large folders", () => {
+  it("switches between 1×1, 2×2, 3×3 large folders and survives normalizing", () => {
+    const l = emptyLayout();
+    l.folders["v:ai"] = { id: "v:ai", name: "AI", color: null, children: ["a", "b", "c", "d", "e"] };
+    l.placements["v:ai"] = { m: "M", p: 0, c: 2, r: 1 };
+
+    const l3 = setLargeFolder(l, grids, "v:ai", 3, 3);
+    expect(isLarge(l3, "v:ai")).toBe(true);
+    expect(isBlock(l3, "v:ai")).toBe(true);
+    expect(isFence(l3, "v:ai")).toBe(false);
+    expect(l3.placements["v:ai"]).toEqual({ m: "M", p: 0, c: 2, r: 1, w: 3, h: 3 });
+
+    const persisted = normalizeLayout(JSON.parse(JSON.stringify(l3)));
+    expect(persisted.folders["v:ai"].display).toBe("large");
+    expect(persisted.placements["v:ai"]).toEqual({ m: "M", p: 0, c: 2, r: 1, w: 3, h: 3 });
+
+    const l2 = setLargeFolder(l3, grids, "v:ai", 2, 2);
+    expect(l2.placements["v:ai"]).toEqual({ m: "M", p: 0, c: 2, r: 1, w: 2, h: 2 });
+
+    const small = updateFolder(l2, grids, "v:ai", { display: null });
+    expect(isLarge(small, "v:ai")).toBe(false);
+    expect(small.placements["v:ai"]).toEqual({ m: "M", p: 0, c: 2, r: 1 });
+  });
+
+  it("shifts inward near edges and computes clean slot grids", () => {
+    const l = emptyLayout();
+    l.folders["v:ai"] = { id: "v:ai", name: "AI", color: null, children: ["a", "b"] };
+    l.placements["v:ai"] = { m: "M", p: 0, c: 9, r: 5 };
+
+    const l3 = setLargeFolder(l, grids, "v:ai", 3, 3);
+    expect(l3.placements["v:ai"]).toEqual({ m: "M", p: 0, c: 7, r: 3, w: 3, h: 3 });
+
+    const geo3 = largeFolderGeometry(g, l3.placements["v:ai"], 2, true);
+    expect(geo3.cols).toBe(3);
+    expect(geo3.rows).toBe(3);
+    expect(geo3.iconSize).toBeGreaterThanOrEqual(32);
+
+    const geo2 = largeFolderGeometry(g, { m: "M", p: 0, c: 0, r: 0, w: 2, h: 2 }, 3, true);
+    expect(geo2.cols).toBe(2);
+    expect(geo2.rows).toBe(2);
+
+    // large folders keep at least a 2×2 span when dragged smaller via resize handle
+    expect(snapResize(l3, grids, "v:ai", 700 + 80, 300 + 80)).toEqual({ w: 2, h: 2 });
   });
 });

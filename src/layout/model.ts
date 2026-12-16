@@ -5,6 +5,7 @@ import type {
   DesktopItem,
   Environment,
   FolderLook,
+  GroupDisplay,
   GroupLock,
   Heading,
   Layout,
@@ -53,12 +54,14 @@ const HOME_MS = 30 * 24 * 3600 * 1000;
 export const USAGE_MAX = 500;
 /** size a group gets when it becomes a fence */
 export const DEFAULT_FENCE_SIZE = { w: 3, h: 2 };
+export const DEFAULT_LARGE_SIZE = { w: 3, h: 3 };
 const MAX_SPAN = 100;
 const HEADING_MAX = 200;
 
 export const SMART_TYPES: SmartType[] = ["shortcut", "folder", "file", "document", "image", "video", "audio", "archive", "game"];
 const KINDS = ["smart", "live", "frequent", "temp"] as const;
-const DISPLAYS = ["fence", "stack", "tabs"] as const;
+const DISPLAYS = ["large", "fence", "stack", "tabs"] as const;
+const isSpannedDisplay = (d?: GroupDisplay) => d === "fence" || d === "large";
 const OPEN_STYLES: OpenStyle[] = ["zoom", "spring", "flip", "blur", "fade"];
 
 // ---------------------------------------------------------------- spans
@@ -340,12 +343,12 @@ export const holdsChildren = (f: Pick<VirtualFolder, "kind">) => f.kind !== "fre
  */
 export const acceptsDrops = (f: VirtualFolder | undefined | null) => !!f && holdsChildren(f);
 
-/** Headings and fences (any spanned entry) keep their cells when icons are re-flowed. */
+/** Headings, fences and large folders (any spanned entry) keep their cells when icons are re-flowed. */
 export function isAnchored(l: Layout, id: string): boolean {
   if (isHeadingId(id)) return true;
   const pl = l.placements[id];
   if (pl && isSpanned(pl)) return true;
-  return l.folders[id]?.display === "fence";
+  return isSpannedDisplay(l.folders[id]?.display);
 }
 
 export function parentMap(l: Layout): Map<string, string> {
@@ -667,7 +670,7 @@ export function dropEmptiedGroups(before: Layout, after: Layout, grids: GridMap)
     changed = false;
     for (const f of Object.values(out.folders)) {
       const emptied = f.children.length === 0 && (before.folders[f.id]?.children.length ?? 0) > 0;
-      if (emptied && (f.kind ?? "group") === "group" && f.display !== "fence") {
+      if (emptied && (f.kind ?? "group") === "group" && !isSpannedDisplay(f.display)) {
         out = dissolveFolder(out, grids, f.id);
         changed = true;
         break;
@@ -857,15 +860,65 @@ export function updateFolder(l0: Layout, grids: GridMap, folderId: string, patch
 
   const pl = l.placements[folderId];
   if (pl && f.display !== f0.display) {
-    if (f.display === "fence" && !isSpanned(pl)) {
+    if (isSpannedDisplay(f.display) && !isSpanned(pl)) {
       const occ = occupancy(l, new Set([folderId]));
-      const sizes = [[DEFAULT_FENCE_SIZE.w, DEFAULT_FENCE_SIZE.h], [2, 2], [2, 1]];
-      const fit = sizes.map(([w, h]) => withSpan(pl, w, h)).find((next) => canPlace(occ, grids, next));
+      const sizes =
+        f.display === "large"
+          ? [[DEFAULT_LARGE_SIZE.w, DEFAULT_LARGE_SIZE.h], [2, 2], [2, 1]]
+          : [[DEFAULT_FENCE_SIZE.w, DEFAULT_FENCE_SIZE.h], [2, 2], [2, 1]];
+      let fit = sizes.map(([w, h]) => withSpan(pl, w, h)).find((next) => canPlace(occ, grids, next));
+      if (!fit && f.display === "large") {
+        // near the right/bottom edge: shift left/up slightly so the original cell stays inside
+        for (const [w, h] of sizes) {
+          for (let dc = 0; dc < w && !fit; dc++) {
+            for (let dr = 0; dr < h && !fit; dr++) {
+              const cand = withSpan({ ...pl, c: pl.c - dc, r: pl.r - dr }, w, h);
+              if (cand.c >= 0 && cand.r >= 0 && canPlace(occ, grids, cand)) fit = cand;
+            }
+          }
+          if (fit) break;
+        }
+      }
       if (fit) l.placements[folderId] = fit;
-    } else if (f.display !== "fence" && isSpanned(pl)) {
+    } else if (!isSpannedDisplay(f.display) && isSpanned(pl)) {
       l.placements[folderId] = withSpan(pl);
     }
   }
+  return l;
+}
+
+/**
+ * Switch a desktop group to large-folder display at `w × h` cells (or resize an existing large
+ * folder to `w × h`). Shifts slightly or moves to the nearest free spot if needed so the size
+ * change always succeeds when room exists on the grid.
+ */
+export function setLargeFolder(l0: Layout, grids: GridMap, folderId: string, w: number, h: number): Layout {
+  const f0 = l0.folders[folderId];
+  const pl = l0.placements[folderId];
+  if (!f0 || !pl) return l0;
+  const l = f0.display === "large" ? clone(l0) : updateFolder(l0, grids, folderId, { display: "large" });
+  const cur = l.placements[folderId];
+  if (!cur) return l;
+  const g = grids[cur.m] ?? primaryGrid(grids);
+  const tw = Math.min(Math.max(2, Math.floor(w)), g.cols);
+  const th = Math.min(Math.max(2, Math.floor(h)), g.rows);
+  const want = withSpan(cur, tw, th);
+  const occ = occupancy(l, new Set([folderId]));
+  if (canPlace(occ, grids, want)) {
+    l.placements[folderId] = want;
+    return l;
+  }
+  // try keeping the top-left inside the new span (shifted left/up when near the edge)
+  for (let dc = 0; dc < tw; dc++) {
+    for (let dr = 0; dr < th; dr++) {
+      const cand = withSpan({ ...cur, c: cur.c - dc, r: cur.r - dr }, tw, th);
+      if (cand.c >= 0 && cand.r >= 0 && canPlace(occ, grids, cand)) {
+        l.placements[folderId] = cand;
+        return l;
+      }
+    }
+  }
+  l.placements[folderId] = nearestFree(occ, grids, want);
   return l;
 }
 

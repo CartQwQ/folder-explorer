@@ -8,6 +8,7 @@ import {
   createFolderAt,
   createHeadingAt,
   DEFAULT_FENCE_SIZE,
+  DEFAULT_LARGE_SIZE,
   isFolderId,
   isHeadingId,
   nearestFree,
@@ -24,8 +25,14 @@ export const FENCE_TITLE = 28;
 export const FENCE_PAD_X = 4;
 export const FENCE_PAD_Y = 2;
 
-/** Sizes a new fence tries, largest first. */
+/** Large folder tile inset and bottom label reserve. */
+export const LARGE_INSET = 5;
+export const LARGE_LABEL_H = 22;
+export const LARGE_LABEL_GAP = 4;
+
+/** Sizes a new fence or large folder tries, largest first. */
 export const FENCE_SIZES = [DEFAULT_FENCE_SIZE, { w: 2, h: 2 }, { w: 2, h: 1 }];
+export const LARGE_SIZES = [DEFAULT_LARGE_SIZE, { w: 2, h: 2 }, { w: 2, h: 1 }];
 export const HEADING_WIDTH = 3;
 export const DIVIDER_MAX_WIDTH = 6;
 
@@ -33,8 +40,12 @@ export const DIVIDER_MAX_WIDTH = 6;
 export const isFence = (l: Layout, id: string) =>
   isFolderId(id) && l.folders[id]?.display === "fence" && !!l.placements[id];
 
-/** Fences and headings: drawn as blocks over their cells, moved / resized by their own handles. */
-export const isBlock = (l: Layout, id: string) => (isHeadingId(id) && !!l.headings[id]) || isFence(l, id);
+/** A group with display "large" (phone-style big folder) that sits on the desktop. */
+export const isLarge = (l: Layout, id: string) =>
+  isFolderId(id) && l.folders[id]?.display === "large" && !!l.placements[id];
+
+/** Fences, large folders and headings: drawn as blocks over their cells, moved / resized by their own handles. */
+export const isBlock = (l: Layout, id: string) => (isHeadingId(id) && !!l.headings[id]) || isFence(l, id) || isLarge(l, id);
 
 /** The fence `id` is a direct child of, else null. */
 export function fenceOf(l: Layout, id: string): string | null {
@@ -201,10 +212,57 @@ export function snapMove(l: Layout, grids: GridMap, id: string, g: GridInfo, pag
   return canPlace(occ, grids, want) ? want : nearestFree(occ, grids, want);
 }
 
+export type LargeGeometry = {
+  /** inset from the spanned cell edges */
+  inset: number;
+  /** outer box within the spanned cells, relative to the block origin */
+  w: number;
+  h: number;
+  /** rounded glass card size (sits above the bottom label when labels are shown) */
+  cardW: number;
+  cardH: number;
+  /** inner icon grid */
+  cols: number;
+  rows: number;
+  pad: number;
+  gap: number;
+  /** interactive slot size (px) */
+  slotSize: number;
+  /** actual icon glyph size inside each slot (px) */
+  iconSize: number;
+};
+
+/** Corner radius of a large-folder card (shared by the card itself and the iOS panel open morph). */
+export function largeCardRadius(w: number, h: number, radiusRatio: number): number {
+  return Math.min(30, Math.max(16, Math.round(Math.min(w, h) * Math.min(0.24, Math.max(0.13, radiusRatio * 0.72)))));
+}
+
+/**
+ * Geometry of a phone-style large folder spanning `pl.w × pl.h` cells.
+ * The icon grid matches the spanned cells (2×2 → 2×2, 3×3 → 3×3, 3×2 → 3×2) so every slot is crisp.
+ */
+export function largeFolderGeometry(g: GridInfo, pl: Placement, _preview: 2 | 3, showLabel: boolean): LargeGeometry {
+  const span = spanOf(pl);
+  const w = Math.max(48, span.w * g.cellW - LARGE_INSET * 2);
+  const h = Math.max(48, span.h * g.cellH - LARGE_INSET * 2);
+  const cardW = w;
+  const cardH = showLabel ? Math.max(44, h - LARGE_LABEL_H - LARGE_LABEL_GAP) : h;
+  const base = Math.min(cardW, cardH);
+  const cols = clamp(span.w, 2, 6);
+  const rows = clamp(span.h, 2, 6);
+  const pad = Math.round(clamp(base * (cols >= 3 ? 0.08 : 0.1), 8, 22));
+  const gap = Math.round(clamp(base * (cols >= 3 ? 0.042 : 0.06), 4, 14));
+  const cellW = (cardW - pad * 2 - gap * (cols - 1)) / cols;
+  const cellH = (cardH - pad * 2 - gap * (rows - 1)) / rows;
+  const slotSize = Math.max(20, Math.floor(Math.min(cellW, cellH)));
+  const iconSize = Math.max(16, Math.round(slotSize * 0.84));
+  return { inset: LARGE_INSET, w, h, cardW, cardH, cols, rows, pad, gap, slotSize, iconSize };
+}
+
 /**
  * Size of a block whose bottom-right handle is dragged to (lx, ly) on its monitor's surface:
- * whole cells, at least 1 × 1, kept on the grid ("x": only the width changes). Null when the block
- * would cover another entry.
+ * whole cells, at least 1 × 1 (2 × 2 for large folders), kept on the grid ("x": only the width changes).
+ * Null when the block would cover another entry.
  */
 export function snapResize(
   l: Layout,
@@ -218,9 +276,11 @@ export function snapResize(
   const g = pl ? grids[pl.m] : undefined;
   if (!pl || !g) return null;
   const cur = spanOf(pl);
+  const minW = isLarge(l, id) ? Math.min(2, cur.w) : 1;
+  const minH = isLarge(l, id) ? Math.min(2, cur.h) : 1;
   const { x, y } = cellXY(g, pl.c, pl.r);
-  const w = clamp(Math.round((lx - x) / g.cellW), 1, Math.max(1, g.cols - pl.c));
-  const h = axis === "x" ? cur.h : clamp(Math.round((ly - y) / g.cellH), 1, Math.max(1, g.rows - pl.r));
+  const w = clamp(Math.round((lx - x) / g.cellW), minW, Math.max(minW, g.cols - pl.c));
+  const h = axis === "x" ? cur.h : clamp(Math.round((ly - y) / g.cellH), minH, Math.max(minH, g.rows - pl.r));
   if (w === cur.w && h === cur.h) return cur;
   return resizeSpan(l, grids, id, w, h) !== l ? { w, h } : null;
 }

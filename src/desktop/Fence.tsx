@@ -6,6 +6,7 @@ import {
   fenceContentHeight,
   fenceGeometry,
   fenceSlotXY,
+  isLarge,
   setCollapsed,
 } from "../layout/blocks";
 import { cellXY, type GridInfo } from "../layout/grid";
@@ -18,15 +19,17 @@ import { commitRename, showItemMenu, startRename } from "./actions";
 import { beginBlockPointer, useDrag, type DropTarget } from "./dnd";
 import { Heading } from "./Heading";
 import { JiggleBadge } from "./Jiggle";
+import { LargeFolder } from "./LargeFolder";
 import { requestUnlock, useContentHidden } from "./locks";
 import { fenceBodies, iconEls } from "./registry";
 import { commit, useDesk } from "./store";
 import { Positioned, Tile, useFolderLook, useGroupBox } from "./Tile";
 import "./fence.css";
 
-/** A fence or a heading at its cells; while it is resized, at its new size. */
+/** A fence, large folder, or heading at its cells; while it is resized, at its new size. */
 export function Block({ id, pl, g }: { id: string; pl: Placement; g: GridInfo }) {
   const preview = useDrag((d) => (d.block?.id === id ? d.block : null));
+  const large = useDesk((s) => isLarge(s.layout, id));
   const at = preview?.mode === "resize" ? preview.to : pl;
   const { x, y } = cellXY(g, at.c, at.r);
   const moving = preview?.mode === "move";
@@ -34,6 +37,8 @@ export function Block({ id, pl, g }: { id: string; pl: Placement; g: GridInfo })
     <Positioned id={id} x={x} y={y}>
       {isHeadingId(id) ? (
         <Heading id={id} g={g} pl={at} moving={moving} />
+      ) : large ? (
+        <LargeFolder id={id} g={g} pl={at} moving={moving} />
       ) : (
         <Fence id={id} g={g} pl={at} moving={moving} />
       )}
@@ -41,16 +46,23 @@ export function Block({ id, pl, g }: { id: string; pl: Placement; g: GridInfo })
   );
 }
 
-/** Where a moved fence / heading will land on this page (shown while it is dragged). */
+/** Where a moved fence / large folder / heading will land on this page (shown while it is dragged). */
 export function BlockOutline({ g, page }: { g: GridInfo; page: number }) {
   const b = useDrag((d) => d.block);
+  const large = useDesk((s) => (b ? isLarge(s.layout, b.id) : false));
   if (!b || b.mode !== "move" || b.to.m !== g.monitorId || b.to.p !== page) return null;
   const { x, y } = cellXY(g, b.to.c, b.to.r);
   const { w, h } = spanOf(b.to);
   return (
     <div
       className="block-outline"
-      style={{ left: x + FENCE_INSET - 1, top: y + FENCE_INSET - 1, width: w * g.cellW - FENCE_INSET * 2 + 2, height: h * g.cellH - FENCE_INSET * 2 + 2 }}
+      style={{
+        left: x + FENCE_INSET - 1,
+        top: y + FENCE_INSET - 1,
+        width: w * g.cellW - FENCE_INSET * 2 + 2,
+        height: h * g.cellH - FENCE_INSET * 2 + 2,
+        borderRadius: large ? 24 : undefined,
+      }}
     />
   );
 }

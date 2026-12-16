@@ -18,7 +18,9 @@ import {
   renameFolder,
   setCustom,
   setHeading,
+  setLargeFolder,
   sortMonitor,
+  spanOf,
   updateFolder,
   withSpan,
   type SortKey,
@@ -27,6 +29,7 @@ import {
   groupMenu,
   headingMenu,
   ICON_SCALES,
+  type GroupSizeState,
   type MenuPick,
 } from "../menu/model";
 import type { Placement } from "../types";
@@ -297,7 +300,20 @@ export async function showItemMenu(id: string, at?: [number, number]) {
     if (!f) return;
     set({ selection: new Set([id]) });
     try {
-      const chosen = await api.nativeMenu(groupMenu(isFence(layout, id), f.collapsed), at ?? null);
+      const pl = layout.placements[id];
+      const size: GroupSizeState | undefined = pl
+        ? f.display === "fence"
+          ? "fence"
+          : f.display === "large"
+            ? (() => {
+                const sp = spanOf(pl);
+                if (sp.w === 2 && sp.h === 2) return "large-2x2";
+                if (sp.w === 3 && sp.h === 3) return "large-3x3";
+                return "large-other";
+              })()
+            : "small"
+        : undefined;
+      const chosen = await api.nativeMenu(groupMenu(isFence(layout, id), f.collapsed, size), at ?? null);
       if (chosen) groupAction(chosen.slice("group:".length), id);
     } catch (e) {
       console.warn("group menu", e);
@@ -579,13 +595,17 @@ function headingAction(action: string, hid: string) {
 
 /** The group menu's entries ("group:<action>"). */
 function groupAction(action: string, fid: string) {
-  const { layout } = get();
+  const { layout, grids } = get();
   const f = layout.folders[fid];
   if (!f) return;
   if (action === "open") openFolder(fid);
   else if (action === "rename") startRename(fid);
   else if (action === "settings") set({ dialog: { kind: "customize", id: fid } });
   else if (action === "collapse") commit(setCollapsed(layout, fid, !f.collapsed));
+  else if (action === "size:small") commit(updateFolder(layout, grids, fid, { display: null }));
+  else if (action === "size:2x2") commit(setLargeFolder(layout, grids, fid, 2, 2));
+  else if (action === "size:3x3") commit(setLargeFolder(layout, grids, fid, 3, 3));
+  else if (action === "size:fence") commit(updateFolder(layout, grids, fid, { display: "fence" }));
   else if (action === "dissolve") void deleteIds([fid]);
   else if (action === "delete") askDeleteFolderDeep([fid]);
 }

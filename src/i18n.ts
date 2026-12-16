@@ -76,6 +76,11 @@ const tr = {
     styleTitle: "Başlık",
     styleDivider: "Ayraç",
     groupSettings: "Ayarlar…",
+    folderSize: "Boyut",
+    sizeSmall: "1×1 (Küçük)",
+    sizeLarge2: "2×2 (Büyük klasör)",
+    sizeLarge3: "3×3 (Büyük klasör)",
+    sizeFence: "Kutu (Fence)",
     hintRename: "F2",
     // Windows' own Turkish key names
     hintOpen: "Enter",
@@ -259,9 +264,10 @@ const tr = {
       frequent: "En sık açtığın öğeler; öğeler yerinde kalır",
       temp: "Belirli bir süreden eski öğeleri arşive taşımayı önerir",
     },
-    displays: { panel: "Panel", stack: "Yığın", tabs: "Sekmeli", fence: "Kutu" },
+    displays: { panel: "Panel", large: "Büyük klasör", stack: "Yığın", tabs: "Sekmeli", fence: "Kutu" },
     displayHints: {
       panel: "Tıklayınca panel olarak açılır",
+      large: "Masaüstünde 2×2 / 3×3 büyük simge kartı; içindeki uygulamalara doğrudan tıklanır",
       stack: "Simgeden yelpaze gibi açılır",
       tabs: "İçindeki gruplar sekme olur",
       fence: "Masaüstünde hep açık duran bir kutu",

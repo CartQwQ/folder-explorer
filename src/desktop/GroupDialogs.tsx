@@ -6,6 +6,7 @@ import {
   Delete,
   Folder,
   FolderSync,
+  Grid2x2,
   Hourglass,
   Layers,
   LayoutGrid,
@@ -40,6 +41,7 @@ const KINDS: { kind: GroupKind; icon: ReactNode }[] = [
 
 const DISPLAYS: { display: GroupDisplay; icon: ReactNode }[] = [
   { display: "panel", icon: <LayoutGrid size={18} /> },
+  { display: "large", icon: <Grid2x2 size={18} /> },
   { display: "stack", icon: <Layers size={18} /> },
   { display: "tabs", icon: <PanelTop size={18} /> },
   { display: "fence", icon: <SquareDashed size={18} /> },

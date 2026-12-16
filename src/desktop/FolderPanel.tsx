@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { t } from "../i18n";
 import { primaryGrid, type GridInfo } from "../layout/grid";
+import { largeCardRadius } from "../layout/blocks";
 import { createFolderAt, holdsChildren, renameFolder } from "../layout/model";
 import { activeTabOf, DEFAULT_TEMP_DAYS, setActiveTab, staleItems, tabsOf, type Tab } from "../layout/smart";
 import { groupBoxStyle, spring, tween } from "../settings";
@@ -136,7 +137,9 @@ function PanelCard({
     return t?.kind === "reorder" && t.folderId === content.gridFolder ? t.index : -1;
   });
   const quiet = useDesk((s) => s.quiet.game || s.quiet.battery);
-  const ownOpenStyle = useDesk((s) => s.layout.folders[panel.stack[0]]?.look?.openStyle);
+  const rootFolder = useDesk((s) => s.layout.folders[panel.stack[0]]);
+  const ownOpenStyle = rootFolder?.look?.openStyle;
+  const fromLarge = rootFolder?.display === "large" && !panel.from;
 
   // the top-level folder decides how the panel opens; the current one how see-through it is
   const rootLook = useFolderLook(panel.stack[0]);
@@ -200,7 +203,9 @@ function PanelCard({
         scale: tileRect.width / cardW,
         x: tileRect.left + tileRect.width / 2 - (left + cardW / 2),
         y: tileRect.top + tileRect.height / 2 - (top + cardH / 2),
-        radius: (settings.folders.radius * tileRect.width) / (tileRect.width / cardW),
+        radius: fromLarge
+          ? largeCardRadius(tileRect.width, tileRect.height, rootLook.radius) / Math.max(0.05, tileRect.width / cardW)
+          : (settings.folders.radius * tileRect.width) / (tileRect.width / cardW),
       }
     : null;
   // open style (zoom / spring / flip / blur / fade; the group's own first): closing mirrors it

@@ -3,7 +3,7 @@
 import { api, on } from "../api";
 import { t } from "../i18n";
 import { cellAt, cellKey, gridAt, iconBox } from "../layout/grid";
-import { isFence } from "../layout/blocks";
+import { isFence, isLarge } from "../layout/blocks";
 import { clone, isFolderId, isHeadingId, mergeIntoNewFolder, moveIntoFolder, moveToCell, occupancy, removeIds } from "../layout/model";
 import type { Placement } from "../types";
 import { currentPanelFolder } from "./actions";
@@ -51,8 +51,8 @@ function targetAt(x: number, y: number, keys: Keys): DropTarget {
   const occ = occupancy(st.layout).get(cellKey(g.monitorId, page, c, r));
   const placement: Placement = { m: g.monitorId, p: page, c, r };
   if (!occ) return { kind: "cell", placement, displaced: null };
-  // a fence takes the files like a group (all its cells); a heading's cells give the nearest free one
-  if (isFence(st.layout, occ)) return { kind: "into", folderId: occ };
+  // a fence or large folder takes the files like a group (all its cells); a heading's cells give the nearest free one
+  if (isFence(st.layout, occ) || isLarge(st.layout, occ)) return { kind: "into", folderId: occ };
   if (isHeadingId(occ)) return { kind: "cell", placement, displaced: null };
   const box = iconBox(g, c, r);
   const pad = g.iconSize * 0.2;

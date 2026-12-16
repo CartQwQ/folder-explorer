@@ -76,6 +76,11 @@ export const en: Dict = {
     styleTitle: "Heading",
     styleDivider: "Divider",
     groupSettings: "Settings…",
+    folderSize: "Size",
+    sizeSmall: "1×1 (Small)",
+    sizeLarge2: "2×2 (Large folder)",
+    sizeLarge3: "3×3 (Large folder)",
+    sizeFence: "Fence box",
     hintRename: "F2",
     // Windows' own English key names
     hintOpen: "Enter",
@@ -261,9 +266,10 @@ export const en: Dict = {
       frequent: "The items you open most; they stay where they are",
       temp: "Offers to move items older than a set time to an archive",
     },
-    displays: { panel: "Panel", stack: "Stack", tabs: "Tabs", fence: "Fence" },
+    displays: { panel: "Panel", large: "Large folder", stack: "Stack", tabs: "Tabs", fence: "Fence" },
     displayHints: {
       panel: "Opens as a panel when clicked",
+      large: "A 2×2 or 3×3 phone-style folder card; click icons inside to launch directly",
       stack: "Fans out from the icon",
       tabs: "Groups inside become tabs",
       fence: "A box that stays open on the desktop",

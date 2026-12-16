@@ -40,4 +40,15 @@ describe("native group menu", () => {
     expect(dissolve(false)).toBe(t.ungroup);
     expect(dissolve(true)).toBe(t.fence.dissolve);
   });
+
+  it("includes a folder size submenu with the current span checked", () => {
+    const menu = groupMenu(false, false, "large-3x3");
+    const size = menu.find((item) => item.id === "group:size");
+    expect(size?.items?.map((item) => [item.id, item.checked])).toEqual([
+      ["group:size:small", false],
+      ["group:size:2x2", false],
+      ["group:size:3x3", true],
+      ["group:size:fence", false],
+    ]);
+  });
 });
