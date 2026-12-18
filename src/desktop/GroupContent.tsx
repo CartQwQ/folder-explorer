@@ -30,15 +30,15 @@ export const entryId = (e: Entry) => (e.kind === "live" ? e.item.id : e.id);
 
 /** The ids a frequent group lists now. */
 export function useFrequentIds(folder: VirtualFolder | undefined, limit?: number): string[] {
-  const usage = useDesk((s) => s.layout.usage);
-  const folders = useDesk((s) => s.layout.folders);
-  const itemMap = useDesk((s) => s.itemMap);
   const on = folder?.kind === "frequent";
+  const usage = useDesk((s) => on ? s.layout.usage : null);
+  const folders = useDesk((s) => on ? s.layout.folders : null);
+  const itemMap = useDesk((s) => on ? s.itemMap : null);
   const n = limit ?? folder?.limit ?? DEFAULT_FREQUENT_LIMIT;
   return useMemo(
-    () => (on ? frequentItems(useDesk.getState().layout, itemMap, n) : []),
+    () => (itemMap ? frequentItems(useDesk.getState().layout, itemMap, n) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [on, usage, folders, itemMap, n],
+    [usage, folders, itemMap, n],
   );
 }
 
@@ -275,8 +275,8 @@ export function EntryTile({ entry, cellW, cellH, size }: { entry: Entry; cellW: 
       onDoubleClick={h.onDoubleClick}
       onContextMenu={h.onContextMenu}
     >
-      <div className="tile-bg" />
       <div className="tile-icon" style={{ width: size, height: size, marginTop: ICON_TOP }}>
+        <div className="tile-bg" />
         {entry.kind === "live" ? <LiveImage item={entry.item} size={size} /> : <ItemImage id={entry.id} size={size} />}
       </div>
       {renaming && entry.kind === "live" ? (

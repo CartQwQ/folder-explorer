@@ -1,6 +1,6 @@
 [package]
 name = "folder-explorer"
-version = "0.3.10"
+version = "0.4.0"
 description = "Telefon tarzı klasörlerle masaüstü"
 authors = ["Folder Explorer"]
 license = "MIT"
@@ -22,6 +22,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 notify = "8"
 png = "0.17"
+base64 = "0.22"
 # same version as tauri's own (WebView2 suspend / memory target of hidden webviews)
 webview2-com = "0.39"
 # the async types of the windows crate (Windows Hello for locked groups)
@@ -47,12 +48,18 @@ strip = true
 version = "0.62"
 features = [
   "Foundation",
+  "Media_Control",
+  "Storage_Streams",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_System_SystemInformation",
   "Security_Credentials_UI",
   "Win32_System_WinRT",
   "Win32_Devices_Display",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Media",
+  "Win32_Media_Audio",
   "Win32_System_DataExchange",
   "Win32_System_Memory",
   "Win32_Graphics_Dwm",

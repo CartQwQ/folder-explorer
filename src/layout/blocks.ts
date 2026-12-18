@@ -13,7 +13,7 @@ import {
   isHeadingId,
   nearestFree,
   occupancy,
-  resizeSpan,
+  resizePlacement,
   spanOf,
   withSpan,
 } from "./model";
@@ -32,25 +32,43 @@ export const LARGE_LABEL_GAP = 4;
 
 /** Sizes a new fence or large folder tries, largest first. */
 export const FENCE_SIZES = [DEFAULT_FENCE_SIZE, { w: 2, h: 2 }, { w: 2, h: 1 }];
-export const LARGE_SIZES = [DEFAULT_LARGE_SIZE, { w: 2, h: 2 }, { w: 2, h: 1 }];
+export const LARGE_SIZES = [
+  DEFAULT_LARGE_SIZE,
+  { w: 2, h: 2 },
+  { w: 3, h: 2 },
+  { w: 2, h: 3 },
+  { w: 2, h: 1 },
+  { w: 1, h: 2 },
+  { w: 3, h: 4 },
+];
 export const HEADING_WIDTH = 3;
 export const DIVIDER_MAX_WIDTH = 6;
 
+type BlockLayout = Pick<Layout, "folders" | "placements" | "headings">;
+
 /** A group with display "fence" that sits on the desktop. */
-export const isFence = (l: Layout, id: string) =>
+export const isFence = (l: BlockLayout, id: string) =>
   isFolderId(id) && l.folders[id]?.display === "fence" && !!l.placements[id];
 
 /** A group with display "large" (phone-style big folder) that sits on the desktop. */
-export const isLarge = (l: Layout, id: string) =>
+export const isLarge = (l: BlockLayout, id: string) =>
   isFolderId(id) && l.folders[id]?.display === "large" && !!l.placements[id];
 
 /** Fences, large folders and headings: drawn as blocks over their cells, moved / resized by their own handles. */
-export const isBlock = (l: Layout, id: string) => (isHeadingId(id) && !!l.headings[id]) || isFence(l, id) || isLarge(l, id);
+export const isBlock = (l: BlockLayout, id: string) => (isHeadingId(id) && !!l.headings[id]) || isFence(l, id) || isLarge(l, id);
 
 /** The fence `id` is a direct child of, else null. */
 export function fenceOf(l: Layout, id: string): string | null {
   for (const f of Object.values(l.folders)) {
     if (f.children.includes(id)) return isFence(l, f.id) ? f.id : null;
+  }
+  return null;
+}
+
+/** The desktop large folder `id` is a direct child of, else null. */
+export function largeOf(l: Layout, id: string): string | null {
+  for (const f of Object.values(l.folders)) {
+    if (f.children.includes(id)) return isLarge(l, f.id) ? f.id : null;
   }
   return null;
 }
@@ -201,14 +219,16 @@ export function createHeadingNear(
  * surface, page `page`: the nearest cell (kept on the grid), else the nearest spot where the whole
  * block fits — what `moveToCell` will do on the drop.
  */
-export function snapMove(l: Layout, grids: GridMap, id: string, g: GridInfo, page: number, lx: number, ly: number): Placement | null {
+export function snapMove(
+  l: Layout, grids: GridMap, id: string, g: GridInfo, page: number, lx: number, ly: number, cells?: ReadonlyMap<string, string>,
+): Placement | null {
   const pl = l.placements[id];
   if (!pl) return null;
   const { w, h } = spanOf(pl);
   const c = clamp(Math.round((lx - g.originX) / g.cellW), 0, Math.max(0, g.cols - w));
   const r = clamp(Math.round((ly - g.originY) / g.cellH), 0, Math.max(0, g.rows - h));
   const want = withSpan({ m: g.monitorId, p: page, c, r }, w, h);
-  const occ = occupancy(l, new Set([id]));
+  const occ = cells ?? occupancy(l, new Set([id]));
   return canPlace(occ, grids, want) ? want : nearestFree(occ, grids, want);
 }
 
@@ -234,34 +254,131 @@ export type LargeGeometry = {
 
 /** Corner radius of a large-folder card (shared by the card itself and the iOS panel open morph). */
 export function largeCardRadius(w: number, h: number, radiusRatio: number): number {
-  return Math.min(30, Math.max(16, Math.round(Math.min(w, h) * Math.min(0.24, Math.max(0.13, radiusRatio * 0.72)))));
+  return Math.round(Math.min(w, h) * clamp(radiusRatio, 0, 0.5));
+}
+
+/** 只改变卡片内的密度；条形与小卡保留原容量，加大的卡片仍能多显示一行或一列。 */
+export function largePreview(span: { w: number; h: number }, preview: 2 | 3) {
+  const count = (n: number) => clamp(preview === 2 && n >= 3 ? n - 1 : n, 1, 6);
+  return { cols: count(span.w), rows: count(span.h) };
+}
+
+/** Whether a large folder's inner grid is roomy enough for ColorOS HighLightGrid (first icon 2×2). */
+export const supportsHighlightFirst = (cols: number, rows: number) => cols >= 2 && rows >= 2 && cols * rows >= 6;
+
+export type LargePagePlan = {
+  /** Clamped current page index (0-based). */
+  page: number;
+  /** Total number of in-card pages (>= 1). */
+  pageCount: number;
+  /** Start index into the folder's full item list for the current page. */
+  start: number;
+  /** Number of direct-launch icons rendered on the current page. */
+  directCount: number;
+  /** Whether the bottom-right corner renders the 2×2 overflow ("more") cluster on the current page. */
+  hasOverflow: boolean;
+  /** Whether slot 0 on this page renders as a 2×2 highlight icon. */
+  highlightActive: boolean;
+};
+
+/**
+ * Pure pagination & slot capacity planner for ColorOS-style large folders (including 2×1 / 1×2 /
+ * 2×2 / 3×2 / 2×3 / 3×3 / 3×4 shapes, HighLightGrid 2×2 first icon, and in-card pagination).
+ */
+export function planLargePage(
+  cols: number,
+  rows: number,
+  totalItems: number,
+  requestedPage: number,
+  highlightFirst: boolean,
+): LargePagePlan {
+  const cells = Math.max(2, cols * rows);
+  const canHighlight = highlightFirst && supportsHighlightFirst(cols, rows);
+  const firstCap = canHighlight ? cells - 3 : cells;
+
+  if (totalItems <= firstCap) {
+    return {
+      page: 0,
+      pageCount: 1,
+      start: 0,
+      directCount: totalItems,
+      hasOverflow: false,
+      highlightActive: canHighlight && totalItems > 0,
+    };
+  }
+
+  // Page 0 shows `firstDirect` direct items + 2×2 overflow button. Subsequent pages show `otherDirect`
+  // items + overflow while more items follow; the final page fills up to `cells` cleanly without overflow.
+  const firstDirect = Math.max(1, firstCap - 1);
+  const otherDirect = Math.max(1, cells - 1);
+  // 首尾两页容量已知，中间页都要留一格给“更多”，无需逐页构建索引。
+  const middleItems = Math.max(0, totalItems - firstDirect - cells);
+  const pageCount = 2 + Math.ceil(middleItems / otherDirect);
+  const page = clamp(Math.floor(requestedPage), 0, pageCount - 1);
+  const start = page === 0 ? 0 : firstDirect + (page - 1) * otherDirect;
+  const isLast = page === pageCount - 1;
+  const maxOnPage = page === 0 ? firstCap : cells;
+  const remaining = Math.max(0, totalItems - start);
+  const hasOverflow = !isLast && remaining > maxOnPage;
+  const directCount = hasOverflow ? (page === 0 ? firstDirect : otherDirect) : Math.min(remaining, maxOnPage);
+  return {
+    page,
+    pageCount,
+    start,
+    directCount,
+    hasOverflow,
+    highlightActive: page === 0 && canHighlight && totalItems > 0,
+  };
 }
 
 /**
  * Geometry of a phone-style large folder spanning `pl.w × pl.h` cells.
- * The icon grid matches the spanned cells (2×2 → 2×2, 3×3 → 3×3, 3×2 → 3×2) so every slot is crisp.
+ * Supports ColorOS multi-shape grids: 2×1, 1×2, 2×2, 3×2, 2×3, 3×3, 3×4.
  */
-export function largeFolderGeometry(g: GridInfo, pl: Placement, _preview: 2 | 3, showLabel: boolean): LargeGeometry {
+export function cardGeometry(g: GridInfo, pl: Placement, showLabel: boolean) {
   const span = spanOf(pl);
   const w = Math.max(48, span.w * g.cellW - LARGE_INSET * 2);
   const h = Math.max(48, span.h * g.cellH - LARGE_INSET * 2);
-  const cardW = w;
   const cardH = showLabel ? Math.max(44, h - LARGE_LABEL_H - LARGE_LABEL_GAP) : h;
+  return { inset: LARGE_INSET, w, h, cardW: w, cardH };
+}
+
+export function largeFolderGeometry(g: GridInfo, pl: Placement, preview: 2 | 3, showLabel: boolean, radius = 0.26): LargeGeometry {
+  const span = spanOf(pl);
+  const card = cardGeometry(g, pl, showLabel);
+  const { cardW, cardH } = card;
   const base = Math.min(cardW, cardH);
-  const cols = clamp(span.w, 2, 6);
-  const rows = clamp(span.h, 2, 6);
-  const pad = Math.round(clamp(base * (cols >= 3 ? 0.08 : 0.1), 8, 22));
-  const gap = Math.round(clamp(base * (cols >= 3 ? 0.042 : 0.06), 4, 14));
-  const cellW = (cardW - pad * 2 - gap * (cols - 1)) / cols;
-  const cellH = (cardH - pad * 2 - gap * (rows - 1)) / rows;
+  const { cols, rows } = largePreview(span, preview);
+  const strip = cols === 1 || rows === 1;
+  // 近圆形时要留出圆弧切掉的角，拖拽命中与显示共用这一套间距。
+  const corner = largeCardRadius(cardW, cardH, radius) * (1 - Math.SQRT1_2);
+  const pad = Math.round(Math.max(corner, clamp(base * (strip ? 0.11 : cols >= 3 || rows >= 3 ? 0.08 : 0.1), 6, 22)));
+  const gap = Math.round(clamp(base * (strip ? 0.07 : cols >= 3 || rows >= 3 ? 0.042 : 0.06), 4, 14));
+  const cellW = (cardW - pad * 2 - gap * Math.max(0, cols - 1)) / cols;
+  const cellH = (cardH - pad * 2 - gap * Math.max(0, rows - 1)) / rows;
   const slotSize = Math.max(20, Math.floor(Math.min(cellW, cellH)));
-  const iconSize = Math.max(16, Math.round(slotSize * 0.84));
-  return { inset: LARGE_INSET, w, h, cardW, cardH, cols, rows, pad, gap, slotSize, iconSize };
+  const iconSize = Math.max(16, Math.round(slotSize * (strip ? 0.86 : 0.84)));
+  return { ...card, cols, rows, pad, gap, slotSize, iconSize };
+}
+
+/** 图标中心以卡片最终尺寸为准，不依赖正在动画中的外框。首图占据左上 2×2。 */
+export function largeSlotCenter(geo: LargeGeometry, index: number, highlight: boolean) {
+  const { cols, rows, slotSize, gap, cardW, cardH } = geo;
+  // 首图之后先填第一行右侧，再跳过第二行被首图占据的两格。
+  const cell = !highlight || index === 0 ? index : index < cols - 1 ? index + 1 : index + 3;
+  const first = highlight && index === 0;
+  const col = first ? 0.5 : cell % cols;
+  const row = first ? 0.5 : Math.floor(cell / cols);
+  return {
+    x: cardW / 2 + (col - (cols - 1) / 2) * (slotSize + gap),
+    y: cardH / 2 + (row - (rows - 1) / 2) * (slotSize + gap),
+  };
 }
 
 /**
  * Size of a block whose bottom-right handle is dragged to (lx, ly) on its monitor's surface:
- * whole cells, at least 1 × 1 (2 × 2 for large folders), kept on the grid ("x": only the width changes).
+ * whole cells, at least 1 × 1 (for large folders any shape with w * h >= 2 such as 2×1, 1×2, 2×2,
+ * 3×2, 2×3, 3×3, 3×4), kept on the grid ("x": only the width changes).
  * Null when the block would cover another entry.
  */
 export function snapResize(
@@ -271,18 +388,34 @@ export function snapResize(
   lx: number,
   ly: number,
   axis: "xy" | "x" = "xy",
+  cells?: ReadonlyMap<string, string>,
+  preview?: { w: number; h: number },
 ): { w: number; h: number } | null {
   const pl = l.placements[id];
   const g = pl ? grids[pl.m] : undefined;
   if (!pl || !g) return null;
   const cur = spanOf(pl);
-  const minW = isLarge(l, id) ? Math.min(2, cur.w) : 1;
-  const minH = isLarge(l, id) ? Math.min(2, cur.h) : 1;
+  const large = isLarge(l, id);
   const { x, y } = cellXY(g, pl.c, pl.r);
-  const w = clamp(Math.round((lx - x) / g.cellW), minW, Math.max(minW, g.cols - pl.c));
-  const h = axis === "x" ? cur.h : clamp(Math.round((ly - y) / g.cellH), minH, Math.max(minH, g.rows - pl.r));
+  // 以最后一次有效预览为准，越过半格再多走 6px 才换档，避免边界处反复换行。
+  const dw = (lx - x) / g.cellW;
+  const dh = (ly - y) / g.cellH;
+  const widget = l.headings[id]?.widget;
+  const hold = large || widget ? preview : undefined;
+  const cols = hold && Math.abs(dw - hold.w) <= 0.5 + 6 / g.cellW ? hold.w : Math.round(dw);
+  const rows = hold && Math.abs(dh - hold.h) <= 0.5 + 6 / g.cellH ? hold.h : Math.round(dh);
+  let w = clamp(cols, 1, Math.max(1, g.cols - pl.c));
+  let h = axis === "x" ? cur.h : clamp(rows, 1, Math.max(1, g.rows - pl.r));
+  if (widget) w = Math.max(w, Math.min(2, g.cols - pl.c));
+  // Large folders span at least 2 cells total (allowing 2×1, 1×2, 2×2, 3×2, 2×3, 3×3, 3×4)
+  if (large && w * h < 2) {
+    const keepStrip = hold && hold.w * hold.h === 2 && Math.abs(dw - dh) * Math.min(g.cellW, g.cellH) <= 6;
+    if ((keepStrip ? hold.w === 2 : dw >= dh) && g.cols - pl.c >= 2) w = 2;
+    else if (g.rows - pl.r >= 2) h = 2;
+    else if (g.cols - pl.c >= 2) w = 2;
+  }
   if (w === cur.w && h === cur.h) return cur;
-  return resizeSpan(l, grids, id, w, h) !== l ? { w, h } : null;
+  return resizePlacement(l, grids, id, w, h, cells) ? { w, h } : null;
 }
 
 /** Fold a fence to its title bar or open it again (its cells stay reserved). */

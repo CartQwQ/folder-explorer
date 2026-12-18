@@ -7,7 +7,7 @@ import { isFolderId } from "../layout/model";
 import { groupBoxParts, groupTileStyle, resolveGroupBox, resolveTheme, spring, type GroupBoxParts } from "../settings";
 import { openId, showItemMenu, commitRename } from "./actions";
 import { useShallow } from "zustand/react/shallow";
-import { beginIconPointer, useBump, useDrag, type DropTarget } from "./dnd";
+import { beginIconPointer, liftScale, useBump, useDrag, type DropTarget } from "./dnd";
 import { GlyphBadges, KindMinis, LockMark, showsOwnMinis } from "./GroupContent";
 import { iconEls, takeFlyFrom } from "./registry";
 import { nameIn, useAnimation, useDesk, useReducedMotion } from "./store";
@@ -16,6 +16,7 @@ import { hoverHandlers } from "./effects";
 import { jigglePhase } from "./fx";
 import { armLongPress, jiggling, JiggleBadge, useJiggle } from "./Jiggle";
 import type { FolderLook } from "../types";
+import { useZone } from "./palette";
 
 const darkScheme = typeof window !== "undefined" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
@@ -123,6 +124,7 @@ export const FolderGlyph = memo(function FolderGlyph({
 }) {
   const folder = useDesk((s) => s.layout.folders[folderId]);
   const defaultColor = useDesk((s) => s.settings.folders.defaultColor);
+  const tint = useDesk((s) => s.settings.wallpaper.accentFromWallpaper);
   const look = useFolderLook(folderId, lookOverride);
   if (!folder) return null;
   const n = look.preview;
@@ -134,7 +136,7 @@ export const FolderGlyph = memo(function FolderGlyph({
   // At 0 % the tile disappears completely: no fill, border, shadow or blur (unless the group box asks).
   const o = look.opacity;
   const visible = o > 0.005;
-  const box = groupTileStyle({ color, opacity: o, box: look.box, dark: look.dark });
+  const box = groupTileStyle({ color, opacity: o, box: look.box, dark: look.dark, tint });
   const radius = size * look.radius;
 
   if (look.icon) {
@@ -189,7 +191,8 @@ type TileProps = {
  * so a store update or a drag re-renders just the tiles it changes.
  */
 export const Tile = memo(function Tile({ id, cellW, cellH, size, where, hidden }: TileProps) {
-  const selected = useDesk((s) => s.selection.has(id));
+  // 只有已选项需要区分单选和多选，避免框选时整页跟着重绘。
+  const selected = useDesk((s) => (s.selection.has(id) ? Math.min(s.selection.size, 2) : 0));
   const renaming = useDesk((s) => s.rename?.id === id);
   const labels = useDesk((s) => s.settings.grid.labels);
   const labelLines = useDesk((s) => s.settings.grid.labelLines);
@@ -224,7 +227,7 @@ export const Tile = memo(function Tile({ id, cellW, cellH, size, where, hidden }
       ref={ref}
       className="tile"
       data-hit="tile"
-      data-selected={selected}
+      data-selected={selected > 0}
       data-wiggle={jiggle || undefined}
       style={{
         width: cellW,
@@ -249,13 +252,13 @@ export const Tile = memo(function Tile({ id, cellW, cellH, size, where, hidden }
         showItemMenu(id);
       }}
     >
-      <div className="tile-bg" />
       <motion.div
         className="tile-icon"
         style={{ width: size, height: size, marginTop: ICON_TOP }}
         animate={{ scale: merge ? 1.14 : into || real || recycle || app ? 1.12 : 1 }}
         transition={spring({ animation }, 0.35, 0.35)}
       >
+        <div className="tile-bg" />
         <AnimatePresence>
           {merge && (
             <motion.div
@@ -278,6 +281,7 @@ export const Tile = memo(function Tile({ id, cellW, cellH, size, where, hidden }
         <BumpWrap n={bump} enabled={!reduced}>
           {isFolder ? <FolderGlyph folderId={id} size={size} /> : <ItemImage id={id} size={size} plate />}
         </BumpWrap>
+        {selected === 2 && <span className="selection-check" aria-hidden />}
         {jiggle && <JiggleBadge id={id} />}
       </motion.div>
       {renaming ? (
@@ -328,6 +332,8 @@ function BumpWrap({ n, enabled, children }: { n: number; enabled: boolean; child
 
 function RenameBox({ id, initial }: { id: string; initial: string }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const animation = useAnimation();
+  const reduced = useReducedMotion();
   const done = useRef(false);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -346,7 +352,10 @@ function RenameBox({ id, initial }: { id: string; initial: string }) {
     else useDesk.setState({ rename: null });
   };
   return (
-    <textarea
+    <motion.textarea
+      initial={isFolderId(id) && !reduced ? { scale: 0.78, opacity: 0 } : false}
+      animate={{ scale: 1, opacity: 1 }}
+      transition={spring({ animation }, 0.3, 0.24)}
       ref={ref}
       className="rename-box"
       defaultValue={initial}
@@ -361,6 +370,7 @@ function RenameBox({ id, initial }: { id: string; initial: string }) {
       }}
       onKeyDown={(e) => {
         e.stopPropagation();
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === "Enter") {
           e.preventDefault();
           finish(true);
@@ -378,20 +388,32 @@ function RenameBox({ id, initial }: { id: string; initial: string }) {
  * Absolutely positioned wrapper that springs to (x, y) and, when the item was just dropped,
  * flies in from the drop point. It gets a compositor layer (`will-change`) only while it moves.
  */
-export function Positioned({ id, x, y, z, children }: { id: string; x: number; y: number; z?: number; children: ReactNode }) {
+export function Positioned({ id, x, y, z, dragging, children }: {
+  id: string; x: number; y: number; z?: number; dragging?: boolean; children: ReactNode;
+}) {
   const animation = useAnimation();
   const reduced = useReducedMotion();
   const mx = useMotionValue(x);
+  const zone = useZone(id);
   const my = useMotionValue(y);
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    if (dragging) return;
     const el = ref.current;
     const fly = takeFlyFrom(id);
     const parent = el?.parentElement;
     if (fly && parent && !reduced) {
       const pr = parent.getBoundingClientRect();
-      mx.jump(fly.x - pr.left);
-      my.jump(fly.y - pr.top);
+      const icon = el.querySelector<HTMLElement>(fly.size ? ".tile-icon" : ".large-card,.fe-widget");
+      const size = icon?.offsetWidth ?? 0;
+      mx.jump(fly.x - pr.left - (fly.size ? el.offsetWidth / 2 : 0));
+      my.jump(fly.y - pr.top - (fly.size ? ICON_TOP + size / 2 : 0));
+      if (icon && size) {
+        const scale = fly.size ? fly.size / size : liftScale.card;
+        icon.animate([{ scale: String(scale) }, { scale: "0.98", offset: 0.63 }, { scale: "1" }], {
+          duration: 320 / animation.speed, easing: "cubic-bezier(0.2, 0, 0.2, 1)",
+        });
+      }
     }
     if (reduced) {
       mx.jump(x);
@@ -414,9 +436,9 @@ export function Positioned({ id, x, y, z, children }: { id: string; x: number; y
       if (el) el.style.willChange = "";
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [x, y]);
+  }, [x, y, dragging, reduced]);
   return (
-    <motion.div ref={ref} className="positioned" style={{ x: mx, y: my, zIndex: z }}>
+    <motion.div ref={ref} className="positioned" style={{ x: mx, y: my, zIndex: z, ...zone }}>
       {children}
     </motion.div>
   );

@@ -111,7 +111,7 @@ export async function helloVerify(name: string, message: (n: string) => string):
     console.warn("hello", e);
   }
   const st = useDesk.getState();
-  if (st.dialog || st.panel) api.raiseDesktop(true).catch(() => {});
+  if (st.dialog) api.raiseDesktop(true).catch(() => {});
   return ok;
 }
 

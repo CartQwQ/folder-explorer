@@ -6,7 +6,7 @@
 // Pure math & transition builders: no DOM, no store.
 
 import type { Transition } from "motion/react";
-import type { Settings } from "../types";
+import type { OpenStyle, Settings } from "../types";
 
 export type AnimSettings = Pick<Settings, "animation">;
 
@@ -38,7 +38,12 @@ export type CouiSpringParams = {
  *   damping = 2 * (1 - b) * omega
  * Honouring the user's animation speed, stiffness, bounce and reduceMotion settings.
  */
-export function couiSpring(s: AnimSettings, bounce: number, response: number): Transition {
+export function couiSpring(
+  s: AnimSettings,
+  bounce: number,
+  response: number,
+  rest: { delta: number; speed: number } = { delta: 0.004, speed: 0.04 },
+): Transition {
   if (s.animation.reduceMotion) return { duration: 0 };
   const a = s.animation;
   const speedScale = Math.max(0.25, a.speed * a.stiffness);
@@ -50,8 +55,8 @@ export function couiSpring(s: AnimSettings, bounce: number, response: number): T
     mass: 1,
     stiffness: +(omega * omega).toFixed(3),
     damping: +(2 * (1 - b) * omega).toFixed(3),
-    restDelta: 0.002,
-    restSpeed: 0.01,
+    restDelta: rest.delta,
+    restSpeed: rest.speed,
   } satisfies CouiSpringParams;
 }
 
@@ -138,17 +143,37 @@ export function resizeWaveResponse(row: number, col: number, expanding: boolean)
   return +Math.max(0.32, Math.min(0.76, raw)).toFixed(3);
 }
 
+/**
+ * Paired rest thresholds for flight animations:
+ * - Unit-scale properties (`scale`, `scaleX`, `scaleY`, `opacity`, colors) use `0.004 / 0.04`
+ * - Pixel-scale properties (`x`, `y`, `borderRadius`) use `0.4 / 4`
+ * Both settle together at ~460–510ms so `onExitComplete` hands off cleanly with zero double-layer flash.
+ */
+const PX_REST = { delta: 0.4, speed: 4 };
+
+function flightSpring(s: AnimSettings, bounce: number, response: number): Transition {
+  if (s.animation.reduceMotion) return { duration: 0 };
+  const unit = couiSpring(s, bounce, response);
+  const px = couiSpring(s, bounce, response, PX_REST);
+  return {
+    default: unit,
+    x: px,
+    y: px,
+    borderRadius: px,
+  };
+}
+
 /** Pre-configured ColorOS 17 fluid transitions for large folders and panel morphing. */
 export const coloros = {
   /** Large folder icon/card open flight: bounce 0.15, response 0.45. */
-  openFlight: (s: AnimSettings) => couiSpring(s, 0.15, 0.45),
+  openFlight: (s: AnimSettings) => flightSpring(s, 0.15, 0.45),
 
-  /** Large folder panel surface close flight: bounce 0.11, response 0.40. */
-  closeSurface: (s: AnimSettings) => couiSpring(s, 0.11, 0.4),
+  /** Large folder panel surface close flight: response 0.42 finishes just after 0.40 icon waves so handoff never snaps. */
+  closeSurface: (s: AnimSettings) => flightSpring(s, 0.14, 0.42),
 
   /** Per-icon close flight with quadrant wave bounce (0.16 → 0.10) & response 0.40. */
   closeIconWave: (s: AnimSettings, level: number, maxLevel: number) =>
-    couiSpring(s, closeWaveBounce(level, maxLevel), 0.4),
+    flightSpring(s, closeWaveBounce(level, maxLevel), 0.4),
 
   /** Overflow item scale/opacity reveal: critically damped response 0.30. */
   alphaCritical: (s: AnimSettings) => couiSpring(s, 0, 0.3),
@@ -198,5 +223,92 @@ export const coloros = {
 
   /** Workspace background depth pullback: 300ms open / 400ms close. */
   workspaceDepth: (s: AnimSettings, open: boolean) =>
-    couiTween(s, open ? 0.3 : 0.4, open ? COLOROS_EASE.folderOpen : COLOROS_EASE.folderClose),
+    couiTween(s, open ? 0.3 : 400 / 1000, open ? COLOROS_EASE.folderOpen : COLOROS_EASE.folderClose),
 };
+
+export type LargeMorphProfile = {
+  openFlight: Transition;
+  closeSurface: Transition;
+  closeIconWave: (level: number, maxLevel: number) => Transition;
+  /** Extra start/exit visual properties merged into the morphing glass surface. */
+  bgHiddenExtra: Record<string, string | number>;
+  bgShownExtra: Record<string, string | number>;
+  /** Extra 3D transform merged into the card content layer for flip style. */
+  cardHiddenExtra: Record<string, string | number>;
+  cardShownExtra: Record<string, string | number>;
+  /** Optional perspective (px) on the card & surface when 3D flip is active. */
+  perspective?: number;
+  /** Optional optical blur (px) on flying icons at launch/touchdown (blur style). */
+  iconBlurPx: number;
+};
+
+/**
+ * Unifies all 5 folder opening styles (`zoom`, `spring`, `blur`, `flip`, `fade`) — and every theme
+ * preset that selects them (`default`, `glass`, `neon`, `minimal`, `macos`, `night`) — onto the
+ * ColorOS shared-element large-folder fluid engine instead of disabling fluid morphing.
+ */
+export function colorosStyleProfile(style: OpenStyle, s: AnimSettings): LargeMorphProfile {
+  const reduced = s.animation.reduceMotion;
+  switch (style) {
+    case "spring":
+      return {
+        openFlight: flightSpring(s, 0.34, 0.48),
+        closeSurface: flightSpring(s, 0.24, 0.44),
+        closeIconWave: (level, maxLevel) => {
+          const base = closeWaveBounce(level, maxLevel); // 0.16..0.10
+          return flightSpring(s, +(base + 0.08).toFixed(4), 0.42);
+        },
+        bgHiddenExtra: { opacity: 1 },
+        bgShownExtra: { opacity: 1 },
+        cardHiddenExtra: {},
+        cardShownExtra: {},
+        iconBlurPx: 0,
+      };
+    case "blur":
+      return {
+        openFlight: flightSpring(s, 0.12, 0.46),
+        closeSurface: flightSpring(s, 0.1, 0.41),
+        closeIconWave: (level, maxLevel) => flightSpring(s, closeWaveBounce(level, maxLevel), 0.4),
+        bgHiddenExtra: reduced ? { opacity: 1 } : { opacity: 0.9, filter: "blur(8px)" },
+        bgShownExtra: reduced ? { opacity: 1 } : { opacity: 1, filter: "blur(0px)" },
+        cardHiddenExtra: {},
+        cardShownExtra: {},
+        iconBlurPx: reduced ? 0 : 6,
+      };
+    case "flip":
+      return {
+        openFlight: flightSpring(s, 0.14, 0.46),
+        closeSurface: flightSpring(s, 0.12, 0.42),
+        closeIconWave: (level, maxLevel) => flightSpring(s, closeWaveBounce(level, maxLevel), 0.4),
+        bgHiddenExtra: reduced ? { opacity: 1 } : { opacity: 0.9, rotateY: -44, rotateX: 8 },
+        bgShownExtra: reduced ? { opacity: 1 } : { opacity: 1, rotateY: 0, rotateX: 0 },
+        cardHiddenExtra: reduced ? {} : { rotateY: -44, rotateX: 8 },
+        cardShownExtra: reduced ? {} : { rotateY: 0, rotateX: 0 },
+        perspective: reduced ? undefined : 1200,
+        iconBlurPx: 0,
+      };
+    case "fade":
+      return {
+        openFlight: flightSpring(s, 0, 0.34),
+        closeSurface: flightSpring(s, 0, 0.31),
+        closeIconWave: () => flightSpring(s, 0, 0.3),
+        bgHiddenExtra: { opacity: 0.55 },
+        bgShownExtra: { opacity: 1 },
+        cardHiddenExtra: {},
+        cardShownExtra: {},
+        iconBlurPx: 0,
+      };
+    case "zoom":
+    default:
+      return {
+        openFlight: coloros.openFlight(s),
+        closeSurface: coloros.closeSurface(s),
+        closeIconWave: (level, maxLevel) => coloros.closeIconWave(s, level, maxLevel),
+        bgHiddenExtra: { opacity: 1 },
+        bgShownExtra: { opacity: 1 },
+        cardHiddenExtra: {},
+        cardShownExtra: {},
+        iconBlurPx: 0,
+      };
+  }
+}

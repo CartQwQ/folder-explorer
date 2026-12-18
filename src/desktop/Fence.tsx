@@ -1,12 +1,17 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
+import { motion } from "motion/react";
+import { coloros } from "./colorosMotion";
 import { t } from "../i18n";
 import {
   FENCE_INSET,
   FENCE_TITLE,
+  cardGeometry,
   fenceContentHeight,
   fenceGeometry,
   fenceSlotXY,
   isLarge,
+  largeCardRadius,
+  largeFolderGeometry,
   setCollapsed,
 } from "../layout/blocks";
 import { cellXY, type GridInfo } from "../layout/grid";
@@ -22,20 +27,21 @@ import { JiggleBadge } from "./Jiggle";
 import { LargeFolder } from "./LargeFolder";
 import { requestUnlock, useContentHidden } from "./locks";
 import { fenceBodies, iconEls } from "./registry";
-import { commit, useDesk } from "./store";
+import { commit, useAnimation, useDesk, useReducedMotion } from "./store";
 import { Positioned, Tile, useFolderLook, useGroupBox } from "./Tile";
 import "./fence.css";
+import { Widget } from "./Widget";
 
 /** A fence, large folder, or heading at its cells; while it is resized, at its new size. */
-export function Block({ id, pl, g }: { id: string; pl: Placement; g: GridInfo }) {
-  const preview = useDrag((d) => (d.block?.id === id ? d.block : null));
+export const Block = memo(function Block({ id, pl, g }: { id: string; pl: Placement; g: GridInfo }) {
+  const moving = useDrag((d) => d.block?.id === id && d.block.mode === "move");
+  const at = useDrag((d) => d.block?.id === id && d.block.mode === "resize" ? d.block.to : pl);
   const large = useDesk((s) => isLarge(s.layout, id));
-  const at = preview?.mode === "resize" ? preview.to : pl;
+  const widget = useDesk((s) => s.layout.headings[id]?.widget);
   const { x, y } = cellXY(g, at.c, at.r);
-  const moving = preview?.mode === "move";
   return (
-    <Positioned id={id} x={x} y={y}>
-      {isHeadingId(id) ? (
+    <Positioned id={id} x={x} y={y} dragging={moving && (large || !!widget)}>
+      {widget ? <Widget id={id} g={g} pl={at} moving={moving} w={widget}/> : isHeadingId(id) ? (
         <Heading id={id} g={g} pl={at} moving={moving} />
       ) : large ? (
         <LargeFolder id={id} g={g} pl={at} moving={moving} />
@@ -44,15 +50,40 @@ export function Block({ id, pl, g }: { id: string; pl: Placement; g: GridInfo })
       )}
     </Positioned>
   );
-}
+});
 
 /** Where a moved fence / large folder / heading will land on this page (shown while it is dragged). */
 export function BlockOutline({ g, page }: { g: GridInfo; page: number }) {
   const b = useDrag((d) => d.block);
+  const animation = useAnimation();
+  const reduced = useReducedMotion();
   const large = useDesk((s) => (b ? isLarge(s.layout, b.id) : false));
+  const widget = useDesk((s) => !!(b && s.layout.headings[b.id]?.widget));
+  const labels = useDesk((s) => s.settings.grid.labels);
+  const preview = useDesk((s) => (b ? s.layout.folders[b.id]?.look?.preview ?? s.settings.folders.preview : 2));
+  const radiusRatio = useDesk((s) => (b ? s.layout.folders[b.id]?.look?.radius ?? s.settings.folders.radius : 0.24));
   if (!b || b.mode !== "move" || b.to.m !== g.monitorId || b.to.p !== page) return null;
   const { x, y } = cellXY(g, b.to.c, b.to.r);
   const { w, h } = spanOf(b.to);
+  if (large || widget) {
+    const geo = widget ? cardGeometry(g, b.to, labels && h >= 3) : largeFolderGeometry(g, b.to, preview, labels, radiusRatio);
+    return (
+      <motion.div
+        className="block-outline"
+        data-large="true"
+        initial={false}
+        animate={{ x: x + geo.inset - 1, y: y + geo.inset - 1 }}
+        transition={reduced ? { duration: 0 } : coloros.dragHover({ animation })}
+        style={{
+          left: 0,
+          top: 0,
+          width: geo.cardW + 2,
+          height: geo.cardH + 2,
+          borderRadius: widget ? Math.min(34, Math.min(geo.w, geo.cardH) * 0.18 + 6) : largeCardRadius(geo.cardW, geo.cardH, radiusRatio),
+        }}
+      />
+    );
+  }
   return (
     <div
       className="block-outline"
@@ -61,7 +92,6 @@ export function BlockOutline({ g, page }: { g: GridInfo; page: number }) {
         top: y + FENCE_INSET - 1,
         width: w * g.cellW - FENCE_INSET * 2 + 2,
         height: h * g.cellH - FENCE_INSET * 2 + 2,
-        borderRadius: large ? 24 : undefined,
       }}
     />
   );
@@ -280,6 +310,7 @@ function TitleEditor({ id, name }: { id: string; name: string }) {
       onDoubleClick={stop}
       onKeyDown={(e) => {
         e.stopPropagation();
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === "Enter") finish(true);
         else if (e.key === "Escape") finish(false);
       }}

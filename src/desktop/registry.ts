@@ -25,6 +25,8 @@ export const panelGrid: {
   tabsOwner: string | null;
   /** every entry the grid shows, in order (children, a frequent group's picks, live entries): arrow keys */
   shown: string[];
+  /** 筛选结果按匹配度排序，不能用当前格子推算原始插入位置。 */
+  filtered: boolean;
 } = {
   el: null,
   panelEl: null,
@@ -39,16 +41,14 @@ export const panelGrid: {
   tabs: new Map(),
   tabsOwner: null,
   shown: [],
+  filtered: false,
 };
 
 /** Scrolling body of each fence on screen, keyed by its group id. */
 export const fenceBodies = new Map<string, HTMLElement>();
 
-/**
- * Window-space points icons should fly in from on their next mount/move
- * (e.g. where the user dropped them).
- */
-export const flyFrom = new Map<string, { x: number; y: number; at: number }>();
+/** 窗口坐标。图标记录中心和提起后的尺寸，整张卡片记录左上角。 */
+export const flyFrom = new Map<string, { x: number; y: number; size?: number; at: number }>();
 
 export function takeFlyFrom(id: string) {
   const f = flyFrom.get(id);
@@ -75,9 +75,21 @@ export type LargeSlotRect = {
 /** Snapshot captured right before opening a large folder for ColorOS shared-element morphing. */
 export type LargeFolderSnapshot = {
   folderId: string;
-  card: { left: number; top: number; width: number; height: number; radius: number };
+  card: {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    radius: number;
+    bg: string;
+    border: string;
+    shadow: string;
+    backdrop: string;
+  };
+  cols: number;
   slots: Record<string, LargeSlotRect>;
-  /** Slots ordered top-to-bottom, left-to-right matching large folder grid order for post-reorder close landing. */
+  pageStart: number;
+  /** 按预览中的实际排列顺序记录，放大的首图标中心可能比右侧图标更低。 */
   orderedSlots: LargeSlotRect[];
   overflow: LargeSlotRect | null;
 };
@@ -102,6 +114,10 @@ export function registerLargeSlot(folderId: string, key: string, el: HTMLElement
   }
 }
 
+export function largeSlotElOf(folderId: string, key: string): HTMLElement | null {
+  return largeSlotEls.get(folderId)?.get(key) ?? null;
+}
+
 export function getLastLargeSnapshot(folderId: string): LargeFolderSnapshot | null {
   return lastLargeSnapshots.get(folderId) ?? null;
 }
@@ -110,19 +126,54 @@ export function getLastLargeSnapshot(folderId: string): LargeFolderSnapshot | nu
 export function captureLargeSnapshot(folderId: string): LargeFolderSnapshot | null {
   const cardEl = iconEls.get(folderId);
   if (!cardEl || !cardEl.isConnected) return null;
-  const cr = cardEl.getBoundingClientRect();
-  if (cr.width <= 0 || cr.height <= 0) return null;
+  const rawCr = cardEl.getBoundingClientRect();
+  if (rawCr.width <= 0 || rawCr.height <= 0) return null;
+
+  // Un-scale measurements if the enclosing DepthTrack (.page-track) is still mid-transition
+  // (e.g. when interrupting folder A's close flight to immediately open folder B).
+  let unscale = 1;
+  let trackCx = 0;
+  let trackCy = 0;
+  const track = cardEl.closest(".page-track") as HTMLElement | null;
+  if (track) {
+    const tf = window.getComputedStyle(track).transform;
+    const m = tf && tf.startsWith("matrix(") ? tf.slice(7, -1).split(",") : null;
+    const sx = m ? Number.parseFloat(m[0]) : 1;
+    if (Number.isFinite(sx) && sx > 0.5 && sx < 0.999) {
+      unscale = 1 / sx;
+      const tr = track.getBoundingClientRect();
+      trackCx = tr.left + tr.width / 2;
+      trackCy = tr.top + tr.height / 2;
+    }
+  }
+  const fixRect = (r: DOMRect) => {
+    if (unscale === 1) return { left: r.left, top: r.top, width: r.width, height: r.height };
+    const cx = trackCx + (r.left + r.width / 2 - trackCx) * unscale;
+    const cy = trackCy + (r.top + r.height / 2 - trackCy) * unscale;
+    const width = r.width * unscale;
+    const height = r.height * unscale;
+    return { left: cx - width / 2, top: cy - height / 2, width, height };
+  };
+
+  const cr = fixRect(rawCr);
   const cs = window.getComputedStyle(cardEl);
-  const radius = Number.parseFloat(cs.borderTopLeftRadius) || 24;
+  const radius = Number.parseFloat(cs.borderTopLeftRadius || "24");
+  const bg = cs.backgroundColor || "rgba(255, 255, 255, 0.22)";
+  const border = cs.borderTopColor || "rgba(255, 255, 255, 0.24)";
+  const shadow = cs.boxShadow && cs.boxShadow !== "none" ? cs.boxShadow : "0px 0px 0px rgba(0, 0, 0, 0)";
+  const backdrop = cs.backdropFilter && cs.backdropFilter !== "none" ? cs.backdropFilter : "";
+  const cols = Math.max(1, Number.parseInt(cardEl.dataset.cols ?? "", 10) || 3);
   const slots: Record<string, LargeSlotRect> = {};
   const orderedSlots: LargeSlotRect[] = [];
   let overflow: LargeSlotRect | null = null;
   const map = largeSlotEls.get(folderId);
   if (map) {
-    for (const [key, el] of map) {
-      if (!el.isConnected) continue;
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) continue;
+    const entries = [...map].filter(([, el]) => el.isConnected);
+    entries.sort(([, a], [, b]) => (a === b ? 0 : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    for (const [key, el] of entries) {
+      const rawR = el.getBoundingClientRect();
+      if (rawR.width <= 0 || rawR.height <= 0) continue;
+      const r = fixRect(rawR);
       const rec: LargeSlotRect = {
         cx: r.left + r.width / 2,
         cy: r.top + r.height / 2,
@@ -135,10 +186,11 @@ export function captureLargeSnapshot(folderId: string): LargeFolderSnapshot | nu
       }
     }
   }
-  orderedSlots.sort((a, b) => (Math.abs(a.cy - b.cy) > 10 ? a.cy - b.cy : a.cx - b.cx));
   const snap: LargeFolderSnapshot = {
     folderId,
-    card: { left: cr.left, top: cr.top, width: cr.width, height: cr.height, radius },
+    card: { left: cr.left, top: cr.top, width: cr.width, height: cr.height, radius, bg, border, shadow, backdrop },
+    cols,
+    pageStart: Number(cardEl.dataset.pageStart) || 0,
     slots,
     orderedSlots,
     overflow,

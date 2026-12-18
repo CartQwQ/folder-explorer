@@ -148,40 +148,75 @@ textarea {
   border-radius: 10px;
 }
 
+/* 选中层贴合图标，跟随悬停缩放；文字和整格的命中区域保持独立。 */
+.tile-icon, .sample-icon {
+  position: relative;
+  z-index: 0;
+}
+
 .tile-bg {
   position: absolute;
-  inset: 1px 3px 2px;
-  border-radius: 9px;
-  border: 1px solid transparent;
-  transition: background 120ms ease, border-color 120ms ease;
+  inset: clamp(-4px, -11%, -3px);
+  z-index: -1;
+  border-radius: 31%;
   pointer-events: none;
 }
 
+:root[data-plate] .tile-bg {
+  border-radius: var(--plate-radius);
+}
+
 .tile:hover .tile-bg {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.14);
+  background-color: rgb(255 255 255 / 11%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%);
 }
 
-/* selection: --sel (settings.selection.color or the accent), :root[data-sel] = fill / outline / glow */
-.tile[data-selected="true"] .tile-bg {
-  background: color-mix(in srgb, var(--sel) 30%, transparent);
-  border-color: color-mix(in srgb, var(--sel) 55%, transparent);
+.tile[data-selected="true"] .tile-icon, [data-filter-active] .tile-icon {
+  opacity: 1;
 }
 
-:root[data-sel="outline"] .tile[data-selected="true"] .tile-bg {
-  background: transparent;
-  border-color: transparent;
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--sel) 90%, transparent);
+:is(.tile, .sample)[data-selected="true"] .tile-bg {
+  background-color: color-mix(in srgb, var(--sel) 27%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 40%),
+    inset 0 0 0 1px color-mix(in srgb, var(--sel) 52%, white),
+    0 2px 6px rgb(0 0 0 / 14%);
 }
 
-:root[data-sel="glow"] .tile[data-selected="true"] .tile-bg {
-  background: color-mix(in srgb, var(--sel) 14%, transparent);
-  border-color: color-mix(in srgb, var(--sel) 55%, transparent);
-  box-shadow: 0 0 16px color-mix(in srgb, var(--sel) 60%, transparent);
+:root[data-sel="outline"] :is(.tile, .sample)[data-selected="true"] .tile-bg {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--sel) 80%, white), 0 0 0 1px rgb(0 0 0 / 14%);
+}
+
+:root[data-sel="glow"] :is(.tile, .sample)[data-selected="true"] .tile-bg {
+  background-color: color-mix(in srgb, var(--sel) 22%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--sel) 36%, white),
+    0 0 12px color-mix(in srgb, var(--sel) 65%, transparent);
+}
+
+.selection-check {
+  position: absolute;
+  z-index: 2;
+  right: -5px;
+  top: -4px;
+  width: clamp(13px, 37%, 19px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--sel) 80%, #00205c);
+  box-shadow: 0 0 0 1.25px white, 0 2px 4px #0005;
+  pointer-events: none;
+}
+
+.selection-check::after {
+  content: "";
+  position: absolute;
+  inset: 24% 17% 23%;
+  background: white;
+  clip-path: polygon(0 50%, 13% 33%, 38% 58%, 86% 0, 100% 17%, 38% 100%);
 }
 
 .tile-icon {
-  position: relative;
   flex: none;
   display: grid;
   /* fixed tracks: an icon PNG (64 / 96 px) must not grow the cell past the icon size */
@@ -245,7 +280,7 @@ textarea {
 }
 
 /* "only on hover": the label keeps its space (no layout shift), it just fades in */
-:root[data-label-hover] .tile:not(:hover):not([data-selected="true"]) .tile-label {
+:root[data-label-hover] .tile:not(:hover):not([data-selected="true"]):not([data-filter-active] .tile) .tile-label {
   opacity: 0;
 }
 
@@ -359,6 +394,7 @@ textarea {
    left / top are the pill's centre (MonitorSurface) */
 .page-dots {
   position: absolute;
+  z-index: 3; /* 翻页内容最高为 2，指示器需要始终接收点击。 */
   display: flex;
   align-items: center;
   gap: 8px;
@@ -376,6 +412,7 @@ textarea {
 }
 
 .page-dot {
+  position: relative;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -383,10 +420,16 @@ textarea {
   padding: 0;
   background: rgba(255, 255, 255, 0.45);
   cursor: pointer;
-  transition: background 150ms, transform 150ms;
+  transition: background-color var(--ui-quick);
 }
 
-.page-dot[data-active="true"] {
+.page-dot:hover { background-color: rgba(255, 255, 255, 0.78); }
+
+.page-cursor {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
   background: #fff;
   transform: scale(1.25);
 }
@@ -413,7 +456,7 @@ textarea {
   height: 18px;
 }
 
-.page-dots[data-style="line"] .page-dot[data-active="true"] {
+.page-dots[data-style="line"] .page-cursor {
   transform: none;
 }
 
@@ -427,6 +470,7 @@ textarea {
 }
 
 .page-num {
+  animation: ui-pop var(--ui-base) var(--ui-spring);
   padding: 1px 4px;
   white-space: nowrap;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -444,8 +488,10 @@ textarea {
   color: #fff;
   cursor: pointer;
   opacity: 0;
-  transition: opacity 150ms, background 150ms;
+  transition: opacity var(--ui-quick), background-color var(--ui-quick), scale var(--ui-base) var(--ui-spring);
 }
+
+.page-step:enabled:active { scale: .84; }
 
 .page-dots:hover .page-step:not(:disabled) {
   opacity: 0.85;
@@ -487,56 +533,141 @@ textarea {
 
 .panel-title {
   position: absolute;
-  text-align: center;
+  display: grid;
+  grid-template-columns: minmax(28px, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 6px;
   color: #fff;
   font-size: 26px;
   font-weight: 600;
+  line-height: 1.15;
   letter-spacing: -0.01em;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+  transition: top 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.panel-title-left {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.panel-title-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  max-width: 100%;
+  text-align: center;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.panel-title-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
 .panel-edit {
-  display: inline-grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  margin-left: 10px;
-  vertical-align: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border-radius: 50%;
-  border: 1px solid rgba(var(--panel-fg-rgb), 0.28);
-  background: rgba(var(--panel-fg-rgb), 0.14);
-  color: rgb(var(--panel-fg-rgb));
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
   cursor: pointer;
-  opacity: 0.75;
-  transition: opacity 120ms, background 120ms;
+  opacity: 0.88;
+  backdrop-filter: blur(10px);
+  transition: opacity 120ms, background 120ms, transform 120ms;
 }
 
 .panel-edit:hover {
   opacity: 1;
-  background: rgba(var(--panel-fg-rgb), 0.26);
+  background: rgba(255, 255, 255, 0.26);
 }
 
-.panel-inner-title .panel-edit {
+.panel-edit:active {
+  transform: scale(0.9);
+}
+
+.panel-inner-title .panel-edit,
+.panel-inner-title .panel-nav-btn {
   width: 24px;
   height: 24px;
   margin-left: 8px;
-  vertical-align: 1px;
+  vertical-align: -4px;
+  border-color: rgba(var(--panel-fg-rgb), 0.22);
+  background: rgba(var(--panel-fg-rgb), 0.12);
+  color: rgb(var(--panel-fg-rgb));
 }
 
-.panel-title input {
+.folder-name {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  cursor: text;
+  pointer-events: auto;
+}
+
+.folder-name-field {
+  position: absolute;
+  z-index: 2;
+  inset: 0 6px;
+  margin-inline: auto;
+  max-width: 320px;
+  border-radius: 999px;
+  background: rgba(20, 25, 36, 0.68);
+  backdrop-filter: blur(16px) saturate(1.45);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.42), 0 3px 12px rgba(0, 0, 0, 0.18);
+}
+
+.folder-name-field input {
+  display: block;
   width: 100%;
-  background: rgba(255, 255, 255, 0.16);
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  border-radius: 12px;
-  padding: 2px 12px;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  border-radius: inherit;
+  background: transparent;
+  padding: 0 12px;
   text-align: center;
-  font-size: 24px;
-  font-weight: 600;
+  font: inherit;
   color: #fff;
-  outline: none;
+  caret-color: color-mix(in srgb, var(--accent) 45%, white);
+}
+
+.folder-name-field input::selection {
+  color: white;
+  background: color-mix(in srgb, var(--accent) 75%, transparent);
+}
+
+.panel-title-left, .panel-title-right, .panel-title-actions {
+  transition: opacity 145ms ease, transform 220ms cubic-bezier(0.1, 0, 0.1, 1);
+}
+
+.panel-title-left[inert], .panel-title-right[inert], .panel-title-actions[inert] {
+  opacity: 0;
+  transform: translateY(3px) scale(0.9);
+}
+
+.panel-overlay[data-reduced] :is(.panel-title-left, .panel-title-right, .panel-title-actions) {
+  transition: none;
+  transform: none;
 }
 
 .crumbs {
@@ -585,11 +716,8 @@ textarea {
 .panel-morph-bg {
   position: absolute;
   background: rgba(var(--glass-rgb), var(--panel-alpha));
-  backdrop-filter: blur(var(--panel-blur)) saturate(1.65);
+  backdrop-filter: blur(var(--panel-blur)) saturate(1.55);
   border: 1px solid rgba(var(--panel-fg-rgb), 0.16);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    var(--shadow-lg);
   will-change: transform, border-radius;
 }
 
@@ -629,6 +757,113 @@ textarea {
   transition: opacity 75ms ease-out;
 }
 
+/* Panel adjacent-folder switcher & live in-panel filter pill */
+.panel-nav-btn {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0.88;
+  backdrop-filter: blur(10px);
+  transition: opacity 120ms, background-color 120ms ease, transform 120ms ease;
+}
+
+.panel-nav-btn:hover,
+.panel-nav-btn.active {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.panel-nav-btn:active {
+  transform: scale(0.9);
+}
+
+.panel-filter-wrap {
+  position: absolute;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.panel-filter-pill {
+  pointer-events: auto;
+  width: min(268px, 92%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(20, 24, 32, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+}
+
+.panel-filter-icon {
+  color: rgba(255, 255, 255, 0.68);
+  flex-shrink: 0;
+}
+
+.panel-filter-input {
+  min-width: 0;
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.95);
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.panel-filter-count {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.76);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.panel-filter-pill:focus-within {
+  border-color: rgba(255, 255, 255, 0.52);
+}
+
+[data-filter-active] .tile .tile-bg {
+  outline: 2px solid rgba(var(--panel-fg-rgb), 0.88);
+  outline-offset: -2px;
+  background-color: rgba(var(--panel-fg-rgb), 0.12);
+}
+
+.panel-filter-input::placeholder {
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.panel-filter-clear {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.7);
+  padding: 0;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border-radius: 999px;
+}
+
+.panel-filter-clear:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
 /* the card's glass follows the theme (--glass-rgb), so does what is drawn on it; the iOS title
    and crumbs above the card sit on the dimmed desktop and stay white */
 :root[data-theme="light"] .panel-card {
@@ -646,11 +881,38 @@ textarea {
 }
 
 .panel-inner-title {
+  position: relative;
+  display: flex;
+  align-items: center;
   font-size: 15px;
   font-weight: 600;
   color: rgb(var(--panel-fg-rgb));
   text-shadow: 0 1px 4px rgba(var(--panel-halo-rgb), 0.4);
   padding: 14px 18px 0;
+}
+
+.panel-title-actions {
+  display: flex;
+  align-items: center;
+  flex: 1 0 auto;
+  max-width: 65%;
+}
+
+.panel-inner-title .folder-name-field {
+  inset: 10px 14px -4px;
+  margin: 0;
+  transform-origin: left;
+}
+
+.panel-inner-title .folder-name-field input {
+  text-align: left;
+}
+
+.panel-title-actions > .crumbs {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 
 .panel-empty {
@@ -680,6 +942,21 @@ textarea {
   left: 0;
   top: 0;
   will-change: transform;
+}
+
+.card-ghost {
+  position: relative;
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.29), 0 3px 9px rgba(0, 0, 0, 0.14);
+}
+
+.drop-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  border-radius: 26%;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.5), 0 0 0 4px var(--accent-softer);
 }
 
 .drag-badge {
@@ -1085,7 +1362,6 @@ select.input option::checkmark {
 }
 
 .tab[data-active="true"] {
-  background: var(--hover);
   color: var(--fg);
   font-weight: 600;
 }
@@ -1234,7 +1510,6 @@ select.input option::checkmark {
 }
 
 .mini-seg button[data-active="true"] {
-  background: var(--accent);
   color: #fff;
   font-weight: 600;
 }

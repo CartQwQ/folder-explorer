@@ -1,6 +1,8 @@
 import type { ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
+import "./ui/motion.css";
+import { applyMotion } from "./ui/motion";
 import { api, on } from "./api";
 import { language, setLanguage } from "./i18n";
 import type { Language } from "./types";
@@ -34,11 +36,15 @@ const langOf = (s: unknown): Language => {
 // the language is set before a view module loads (some read strings at load); a change reloads every window
 api
   .loadState()
-  .then((st) => setLanguage(langOf(st.settings)))
+  .then((st) => {
+    applyMotion(st.settings);
+    setLanguage(langOf(st.settings));
+  })
   .catch(() => {})
   .then(() => {
     document.documentElement.lang = language();
     on<{ settings: unknown }>("settings-changed", (p) => {
+      applyMotion(p.settings);
       if (langOf(p.settings) !== language()) location.reload();
     });
     return load();

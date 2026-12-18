@@ -9,6 +9,24 @@
   color: var(--fg);
 }
 
+.search-root.revealing {
+  transform-origin: center 28px;
+  animation: palette-reveal var(--ui-base) var(--ui-out);
+}
+@keyframes palette-reveal {
+  from { opacity: .45; translate: 0 -7px; scale: .98; }
+}
+.search-list > div:nth-child(-n+8) .search-text, .search-empty {
+  animation: ui-rise var(--ui-quick) var(--ui-out);
+}
+.search-bar > svg, .search-enter, .search-glyph > svg {
+  animation: ui-pop var(--ui-base) var(--ui-spring);
+}
+.search-row { transition: background-color var(--ui-quick); }
+.search-icon { transition: scale var(--ui-base) var(--ui-spring); }
+.search-row[data-active="true"] .search-icon { scale: 1.08; }
+.search-row:active .search-icon { scale: .9; }
+
 .search-bar {
   display: flex;
   align-items: center;

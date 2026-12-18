@@ -1,6 +1,7 @@
 // Pure layout logic. Every exported operation returns a NEW layout (inputs are never mutated).
 
 import { locale, t } from "../i18n";
+import { folderStyles, musicKinds, musicStyles, widgetKinds, type WidgetKind } from "../types";
 import type {
   DesktopItem,
   Environment,
@@ -77,20 +78,23 @@ export function withSpan(pl: Placement, w = 1, h = 1): Placement {
   return out;
 }
 
-function isFree(occ: Map<string, string>, pl: Placement, self?: string) {
+function isFree(occ: ReadonlyMap<string, string>, pl: Placement, self?: string) {
   if (!isSpanned(pl)) {
     const o = occ.get(placementKey(pl));
     return o === undefined || o === self;
   }
-  for (const k of coveredKeys(pl)) {
-    const o = occ.get(k);
-    if (o !== undefined && o !== self) return false;
+  // 搜索空位时通常第一格就冲突，不预先生成整个卡片的键数组。
+  for (let dc = 0; dc < (pl.w ?? 1); dc++) {
+    for (let dr = 0; dr < (pl.h ?? 1); dr++) {
+      const o = occ.get(cellKey(pl.m, pl.p, pl.c + dc, pl.r + dr));
+      if (o !== undefined && o !== self) return false;
+    }
   }
   return true;
 }
 
 /** The whole block of `pl` is on an existing grid and free (cells owned by `self` count as free). */
-export function canPlace(occ: Map<string, string>, grids: GridMap, pl: Placement, self?: string) {
+export function canPlace(occ: ReadonlyMap<string, string>, grids: GridMap, pl: Placement, self?: string) {
   const g = grids[pl.m];
   return !!g && spanInBounds(g, pl) && isFree(occ, pl, self);
 }
@@ -211,6 +215,11 @@ function normalizeFolder(id: string, f: any): VirtualFolder | null {
   const lock = normalizeLock(f.lock);
   if (lock) out.lock = lock;
   if (f.collapsed === true) out.collapsed = true;
+  if (Array.isArray(f.scene)) {
+    out.scene = f.scene.slice(0, 64).filter((a: any) => typeof a?.path === "string" && a.bounds &&
+      [a.bounds.x,a.bounds.y,a.bounds.w,a.bounds.h].every((v) => Number.isInteger(v) && Math.abs(v) < 100000) &&
+      typeof a.bounds.max === "boolean");
+  }
   if (holdsChildren(out) && Array.isArray(f.children)) {
     out.children = f.children.filter((c: unknown) => typeof c === "string" && c !== id && !isHeadingId(c));
   }
@@ -237,6 +246,20 @@ function normalizeHeading(id: string, h: any): Heading | null {
     align: h.align === "center" ? "center" : "left",
   };
   if (h.underline === true) out.underline = true;
+  const w = h.widget;
+  const stack = [...new Set(strings(w?.stack).filter((k): k is WidgetKind => widgetKinds.includes(k as WidgetKind)))];
+  if (stack.length) {
+    out.widget = {
+      stack, index: Number.isInteger(w.index) ? Math.max(0,Math.min(w.index,stack.length-1)) : 0,
+      note: typeof w.note === "string" ? w.note.slice(0,8192) : "",
+      tasks: Array.isArray(w.tasks) ? w.tasks.slice(0,100).filter((x: any) => typeof x?.text === "string")
+        .map((x: any) => ({text:x.text.slice(0,256),done:x.done === true})) : [],
+    };
+    for (const kind of musicKinds) {
+      const style = musicStyles.find((s) => s === w.musicStyles?.[kind]);
+      if (style && stack.includes(kind)) (out.widget.musicStyles ??= {})[kind] = style;
+    }
+  }
   return out;
 }
 
@@ -253,7 +276,8 @@ export function normalizeLook(raw: unknown): FolderLook | undefined {
   if (radius !== undefined) look.radius = radius;
   if (r.preview === 2 || r.preview === 3) look.preview = r.preview;
   if (typeof r.icon === "string" && r.icon) look.icon = r.icon;
-  if (r.panelStyle === "ios" || r.panelStyle === "android") look.panelStyle = r.panelStyle;
+  const panelStyle = folderStyles.find((style) => style === r.panelStyle);
+  if (panelStyle) look.panelStyle = panelStyle;
   const panelOpacity = num(r.panelOpacity, 0, 1);
   if (panelOpacity !== undefined) look.panelOpacity = panelOpacity;
   const borderWidth = num(r.borderWidth, 0, 4);
@@ -266,6 +290,7 @@ export function normalizeLook(raw: unknown): FolderLook | undefined {
   if (glow !== undefined) look.glow = glow;
   const openStyle = oneOf(r.openStyle, OPEN_STYLES);
   if (openStyle) look.openStyle = openStyle;
+  if (typeof r.highlightFirst === "boolean") look.highlightFirst = r.highlightFirst;
   return Object.keys(look).length ? look : undefined;
 }
 
@@ -367,6 +392,20 @@ export function occupancy(l: Layout, exclude?: Set<string>): Map<string, string>
   return occ;
 }
 
+/** 仅在一次拖动中复用；桌面刷新或重排替换 placements 后，下次命中测试自动重建。 */
+export function dragOccupancy(ids: string[]) {
+  const exclude = new Set(ids);
+  let placements: Layout["placements"] | undefined;
+  let cells: ReadonlyMap<string, string>;
+  return (layout: Layout) => {
+    if (placements !== layout.placements) {
+      placements = layout.placements;
+      cells = occupancy(layout, exclude);
+    }
+    return cells;
+  };
+}
+
 export type Location =
   | { type: "desktop"; placement: Placement }
   | { type: "folder"; folderId: string; index: number };
@@ -415,7 +454,7 @@ export function descendants(l: Layout, folderId: string): string[] {
   return out;
 }
 
-export function pageCount(l: Layout, monitorId: string) {
+export function pageCount(l: Pick<Layout, "placements">, monitorId: string) {
   let max = 0;
   for (const pl of Object.values(l.placements)) if (pl.m === monitorId && pl.p > max) max = pl.p;
   return max + 1;
@@ -425,7 +464,7 @@ export function pageCount(l: Layout, monitorId: string) {
 
 /** First free top-left cell (column-major) where a block of `size` fits. */
 export function firstFree(
-  occ: Map<string, string>,
+  occ: ReadonlyMap<string, string>,
   grids: GridMap,
   m: string,
   startPage = 0,
@@ -448,22 +487,23 @@ export function firstFree(
 }
 
 /** Nearest free spot for `pl`'s block (its own w × h) on its page, else the next pages. */
-export function nearestFree(occ: Map<string, string>, grids: GridMap, pl: Placement): Placement {
+export function nearestFree(occ: ReadonlyMap<string, string>, grids: GridMap, pl: Placement): Placement {
   const g = grids[pl.m] ?? primaryGrid(grids);
   const w = Math.min(pl.w ?? 1, g.cols);
   const h = Math.min(pl.h ?? 1, g.rows);
   const c0 = Math.min(g.cols - w, Math.max(0, pl.c));
   const r0 = Math.min(g.rows - h, Math.max(0, pl.r));
-  const maxD = g.cols + g.rows;
+  const maxD = Math.max(c0, r0, g.cols - w - c0, g.rows - h - r0);
   for (let d = 0; d <= maxD; d++) {
     let best: Placement | null = null;
     let bestScore = Infinity;
-    for (let dc = -d; dc <= d; dc++) {
-      for (let dr = -d; dr <= d; dr++) {
-        if (Math.max(Math.abs(dc), Math.abs(dr)) !== d) continue;
-        const c = c0 + dc;
+    // 每圈只查边界：左右两列逐行查，中间各列只查首尾，保留原来的列优先顺序。
+    for (let dc = Math.max(-d, -c0); dc <= Math.min(d, g.cols - w - c0); dc++) {
+      const c = c0 + dc;
+      const step = Math.abs(dc) === d ? 1 : 2 * d;
+      for (let dr = -d; dr <= d; dr += step) {
         const r = r0 + dr;
-        if (c < 0 || r < 0 || c + w > g.cols || r + h > g.rows) continue;
+        if (r < 0 || r + h > g.rows) continue;
         const cand = withSpan({ m: g.monitorId, p: pl.p, c, r }, w, h);
         if (!isFree(occ, cand)) continue;
         // prefer straight-line neighbours, then column-major order
@@ -864,7 +904,7 @@ export function updateFolder(l0: Layout, grids: GridMap, folderId: string, patch
       const occ = occupancy(l, new Set([folderId]));
       const sizes =
         f.display === "large"
-          ? [[DEFAULT_LARGE_SIZE.w, DEFAULT_LARGE_SIZE.h], [2, 2], [2, 1]]
+          ? [[DEFAULT_LARGE_SIZE.w, DEFAULT_LARGE_SIZE.h], [2, 2], [3, 2], [2, 3], [2, 1], [1, 2]]
           : [[DEFAULT_FENCE_SIZE.w, DEFAULT_FENCE_SIZE.h], [2, 2], [2, 1]];
       let fit = sizes.map(([w, h]) => withSpan(pl, w, h)).find((next) => canPlace(occ, grids, next));
       if (!fit && f.display === "large") {
@@ -900,8 +940,12 @@ export function setLargeFolder(l0: Layout, grids: GridMap, folderId: string, w: 
   const cur = l.placements[folderId];
   if (!cur) return l;
   const g = grids[cur.m] ?? primaryGrid(grids);
-  const tw = Math.min(Math.max(2, Math.floor(w)), g.cols);
-  const th = Math.min(Math.max(2, Math.floor(h)), g.rows);
+  let tw = Math.min(Math.max(1, Math.floor(w)), g.cols);
+  let th = Math.min(Math.max(1, Math.floor(h)), g.rows);
+  if (tw * th < 2) {
+    if (g.cols >= 2) tw = 2;
+    else if (g.rows >= 2) th = 2;
+  }
   const want = withSpan(cur, tw, th);
   const occ = occupancy(l, new Set([folderId]));
   if (canPlace(occ, grids, want)) {
@@ -927,13 +971,18 @@ export function setLargeFolder(l0: Layout, grids: GridMap, folderId: string, w: 
  * would leave the grid or cover another entry.
  */
 export function resizeSpan(l0: Layout, grids: GridMap, id: string, w: number, h: number): Layout {
+  const next = resizePlacement(l0, grids, id, w, h);
+  return next ? { ...l0, placements: { ...l0.placements, [id]: next } } : l0;
+}
+
+/** 预览只做碰撞检测，松手提交才复制布局。 */
+export function resizePlacement(l0: Layout, grids: GridMap, id: string, w: number, h: number, cells?: ReadonlyMap<string, string>): Placement | null {
   const pl = l0.placements[id];
-  if (!pl || !Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1 || w > MAX_SPAN || h > MAX_SPAN) return l0;
+  if (!pl || !Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1 || w > MAX_SPAN || h > MAX_SPAN) return null;
   const cur = spanOf(pl);
-  if (cur.w === w && cur.h === h) return l0;
+  if (cur.w === w && cur.h === h) return null;
   const next = withSpan(pl, w, h);
-  if (!canPlace(occupancy(l0), grids, next, id)) return l0;
-  return { ...l0, placements: { ...l0.placements, [id]: next } };
+  return canPlace(cells ?? occupancy(l0), grids, next, id) ? next : null;
 }
 
 // ---------------------------------------------------------------- headings
@@ -1070,6 +1119,36 @@ export function autoArrange(l0: Layout, grids: GridMap, priority?: Set<string>):
 }
 
 export type SortKey = "name" | "type" | "date" | "size";
+export type FolderSortKey = "name" | "usage" | "type";
+
+/** Sort the direct children of a virtual folder (folders stay ahead of files, matching Explorer). */
+export function sortFolderChildren(
+  l0: Layout,
+  folderId: string,
+  key: FolderSortKey,
+  info: (id: string) => { name: string; ext: string; usage: number; isFolder: boolean },
+): Layout {
+  const f0 = l0.folders[folderId];
+  if (!f0 || f0.children.length < 2) return l0;
+  const coll = new Intl.Collator(locale(), { numeric: true, sensitivity: "base" });
+  const next = [...f0.children].sort((a, b) => {
+    const A = info(a);
+    const B = info(b);
+    if (A.isFolder !== B.isFolder) return A.isFolder ? -1 : 1;
+    if (key === "usage") {
+      const diff = B.usage - A.usage;
+      if (diff !== 0) return diff;
+    } else if (key === "type") {
+      const diff = coll.compare(A.ext, B.ext);
+      if (diff !== 0) return diff;
+    }
+    return coll.compare(A.name, B.name);
+  });
+  if (next.every((id, i) => id === f0.children[i])) return l0;
+  const l = clone(l0);
+  l.folders[folderId].children = next;
+  return l;
+}
 
 /** Sort a monitor's icons; fences and headings keep their cells, the icons flow around them. */
 export function sortMonitor(

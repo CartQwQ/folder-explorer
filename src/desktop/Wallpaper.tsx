@@ -9,7 +9,6 @@ import type { Settings, WallpaperInfo, WallpaperSpec } from "../types";
 import {
   accentFromColors,
   blursBehind,
-  dominantColor,
   drawsWallpaper,
   isNight,
   msToNextSwitch,
@@ -20,6 +19,7 @@ import {
 } from "../visual";
 import { pagePos } from "./registry";
 import { useAnimation, useDesk } from "./store";
+import { imagePalette, paletteOf, usePalettes, type Palette } from "./palette";
 
 /** Draw the Windows wallpaper ourselves (off: the transparent window shows the real one). */
 const drawWindowsWallpaper = false;
@@ -57,6 +57,7 @@ export function Wallpaper({ g, span }: { g: GridInfo; span: Span }) {
   const clock = useClock((c) => c.night);
 
   const { key, spec } = wallpaperFor(wp, g.monitorId, page, nightOf(clock, wp));
+  usePagePalette(g,page,clock,!!info?.live && spec.source==="windows");
   const painted = drawsWallpaper(spec, info?.live) || drawWindowsWallpaper;
   const total = Math.max(pages, page + 1);
   // the same for every spec, so the old and the new picture move together while they cross-fade
@@ -330,11 +331,9 @@ function useDayNightClock() {
 }
 
 /** What the accent is taken from: the primary monitor's current wallpaper ("" = off). */
-function accentSource(s: ReturnType<typeof useDesk.getState>, clock: boolean | null): string {
+function accentSource(s: ReturnType<typeof useDesk.getState>, clock: boolean | null, g:GridInfo): string {
   const wp = s.settings.wallpaper;
   if (!wp.accentFromWallpaper) return "";
-  const g = primaryGrid(s.grids);
-  if (!g) return "";
   const { spec } = wallpaperFor(wp, g.monitorId, s.pages[g.monitorId] ?? 0, nightOf(clock, wp));
   if (spec.source === "windows") {
     const info = s.wallpapers.find((w) => w.monitorId === g.monitorId) ?? s.wallpapers[0];
@@ -346,46 +345,62 @@ function accentSource(s: ReturnType<typeof useDesk.getState>, clock: boolean | n
   return `col:${spec.color}`;
 }
 
-const accents = new Map<string, Promise<string | null>>();
+const accents = new Map<string, Promise<Palette | null>>();
 
-function accentOf(source: string): Promise<string | null> {
+function accentOf(source: string): Promise<Palette | null> {
   let job = accents.get(source);
   if (!job) {
-    job = source.startsWith("col:")
-      ? Promise.resolve(accentFromColors(source.slice(4).split(",")))
-      : loadImage(source.slice(4))
-          .then((img) => {
-            const c = document.createElement("canvas");
-            c.width = 64;
-            c.height = 64;
-            const ctx = c.getContext("2d", { willReadFrequently: true });
-            if (!ctx) return null;
-            ctx.drawImage(img, 0, 0, 64, 64);
-            return dominantColor(ctx.getImageData(0, 0, 64, 64).data);
-          })
-          .catch(() => {
-            accents.delete(source); // a load error is tried again next time
-            return null;
-          });
+    const colors=source.slice(4).split(",");
+    job=source.startsWith("col:")
+      ? paletteOf(Array.from({length:9},(_,i)=>colors.length===1||i<4?colors[0]:colors[1]),accentFromColors(colors)??colors[0]).catch(()=>null)
+      : imagePalette(source.slice(4));
+    if(accents.size>=12) accents.delete(accents.keys().next().value!);
     accents.set(source, job);
   }
   return job;
 }
 
+function usePagePalette(g:GridInfo,page:number,clock:boolean|null,live:boolean) {
+  const source=useDesk(s=>accentSource(s,clock,g));
+  const paused=useDesk(s=>s.quiet.game||s.quiet.battery||s.quiet.covered.includes(g.monitorId));
+  const key=`${g.monitorId}:${page}`;
+  // 暂停只停止采样；切页或关闭取色时才移除色板，避免遮挡时闪回静态壁纸色。
+  useEffect(()=>()=>{
+    if (usePalettes.getState()[key]) usePalettes.setState({[key]:undefined});
+  },[key]);
+  useEffect(()=>{
+    if(!source) {
+      if (usePalettes.getState()[key]) usePalettes.setState({[key]:undefined});
+      return;
+    }
+    if(paused) return;
+    let alive=true,timer=0,last="";
+    const sync=async()=>{
+      const pixels=live ? await api.wallpaperSamples().catch(()=>null) : null;
+      if(!alive) return;
+      const signature=pixels?.join("")||source;
+      if(signature!==last) {
+        const palette=pixels?.length===9 ? await paletteOf(pixels) : await accentOf(source);
+        if(!alive) return;
+        last=signature;
+        usePalettes.setState({[key]:palette??undefined});
+      }
+      if(live) timer=window.setTimeout(sync,15000);
+    };
+    void sync();
+    return ()=>{alive=false;clearTimeout(timer);};
+  },[source,key,live,paused]);
+}
+
 /** Computed once per wallpaper change; applied as the effective accent (settings.accent is kept). */
 function useWallpaperAccent() {
-  const clock = useClock((c) => c.night);
-  const source = useDesk((s) => accentSource(s, clock));
+  const key=useDesk(s=>{
+    const m=primaryGrid(s.grids)?.monitorId;
+    return m?`${m}:${s.pages[m]??0}`:"";
+  });
+  const accent=usePalettes(p=>p[key]?.accent);
   useEffect(() => {
-    let alive = true;
-    const apply = (c: string | null) => {
-      setWallpaperAccent(c);
-      applyTheme(useDesk.getState().settings);
-    };
-    if (!source) apply(null);
-    else accentOf(source).then((c) => alive && apply(c));
-    return () => {
-      alive = false;
-    };
-  }, [source]);
+    setWallpaperAccent(accent??null);
+    applyTheme(useDesk.getState().settings);
+  }, [accent]);
 }

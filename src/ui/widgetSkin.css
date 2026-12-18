@@ -1,0 +1,58 @@
+/* 桌面与添加面板共用底色和无封面时的唱片。 */
+.w-skin {
+  --paper: #202531;
+  --ink: #fff;
+  --mark: #ff734f;
+  color: var(--ink);
+  background: var(--paper);
+  isolation: isolate;
+  overflow: hidden;
+}
+.w-skin[data-kind="clock"] {
+  --paper: linear-gradient(160deg, #24529d, #80b3ee 62%, #f8d9b9);
+}
+.w-skin[data-kind="calendar"] {
+  --paper: linear-gradient(130deg, #fff, #f4f5f8);
+  --ink: #22242b;
+  --mark: #f05243;
+}
+.w-skin[data-kind="system"] {
+  --paper: radial-gradient(ellipse at 5% -30%, #394752, transparent 85%), #191e28;
+  --cpu: #8ce5b0;
+  --ram: #83bcff;
+  --net: #ffba7c;
+}
+.w-skin[data-kind="note"] {
+  --paper: linear-gradient(150deg, #fff3c3, #fff9e7 65%);
+  --ink: #3f3324;
+  --mark: #c77c00;
+}
+.w-skin[data-kind="todo"] {
+  --paper: linear-gradient(150deg, #e5efff, #f7faff 65%);
+  --ink: #192e49;
+  --mark: #3077ee;
+}
+.w-skin:is([data-kind="music"], [data-kind="lyrics"], [data-kind="cover"]) {
+  --paper: radial-gradient(ellipse at 100% 115%, #68cde9, transparent 55%),
+    radial-gradient(ellipse at 0 0, #fe807c, #8747c7 39%, transparent 81%), #241748;
+}
+.w-skin .w-record {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at 75% 8%,#ffeea0,transparent 45%),
+    radial-gradient(ellipse at 12% 80%,#4c54eb,transparent 65%),
+    linear-gradient(155deg, #ffad75, #ff618b 42%, #932abf 73%, #242975);
+}
+.w-record::before {
+  content: "";
+  width: 83%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #2f1b3f 3%, #ffebbc 3.5%, #ff8067 19%, #ffd9ac 20%, transparent 21%),
+    repeating-radial-gradient(circle, #ffffff0b 0 1px, transparent 1px 3px),
+    conic-gradient(from 32deg, #201c37, #53477b, #251f3c 25%, #100e1c, #443354, #201c37, #806b86, #17152e 85%, #201c37);
+  box-shadow: 0 3px 6px #20183d55, inset 0 1px 2px #fff6;
+}

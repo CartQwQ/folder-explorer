@@ -30,7 +30,7 @@ import {
 import { liveItem, useLive } from "./live";
 import { isUnlocked } from "./locks";
 import { fenceBodies, panelGrid } from "./registry";
-import { applySettings, recordOpen, refreshItems, saveSettings, setPage, toast, useDesk } from "./store";
+import { applySettings, isPanelOpen, recordOpen, refreshItems, saveSettings, setPage, toast, useDesk } from "./store";
 
 const desk = () => useDesk.getState();
 
@@ -127,7 +127,7 @@ let lastClick: Click | null = null;
 export function notePlainClick(x: number, y: number, time: number) {
   const st = desk();
   const cur = { t: time, x, y };
-  if (!st.settings.behavior.doubleClickHide || st.panel || st.dialog || isDragging()) {
+  if (!st.settings.behavior.doubleClickHide || isPanelOpen(st.panel) || st.dialog || isDragging()) {
     lastClick = null;
     return;
   }
@@ -263,7 +263,7 @@ export function handleNavKey(e: KeyboardEvent): boolean {
   const pageStep = e.key === "PageDown" ? 1 : e.key === "PageUp" ? -1 : 0;
   if (!dir && !edge && !pageStep) return false;
   const st = desk();
-  if (st.panel) {
+  if (isPanelOpen(st.panel)) {
     e.preventDefault();
     panelNav(dir, edge, e.shiftKey);
     return true;

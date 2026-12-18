@@ -1,0 +1,57 @@
+.fe-ring {
+  position: fixed;
+  pointer-events: none;
+  z-index: 10001;
+  translate: -50% -50%;
+  color: white;
+  background: #152035d9;
+  backdrop-filter: blur(24px) saturate(1.35);
+  box-shadow:
+    inset 0 0 0 1px #ffffff42,
+    0 12px 50px #0c183a40;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+}
+.fe-ring div {
+  animation: ring-petal var(--ui-settle) var(--ui-spring);
+  position: absolute;
+  translate: -50% -50%;
+  width: 57px;
+  height: 57px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+  border-radius: 50%;
+  transition:
+    background-color var(--ui-quick),
+    scale var(--ui-base) var(--ui-spring);
+}
+.fe-ring b { animation: ui-pop var(--ui-quick) var(--ui-out); }
+@keyframes ring-petal {
+  from { opacity: .2; transform: translate(var(--petal-x), var(--petal-y)) scale(.74); }
+}
+.fe-ring div[data-lit="true"] {
+  background: var(--accent);
+  scale: 1.09;
+}
+.fe-glow {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  translate: -50% -50%;
+  width: 380px;
+  height: 380px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--accent), transparent);
+}
+:root[data-busy] :is(.large-card, .fe-widget, .fence, .folder-tile),
+:root[data-quiet] .fe-widget {
+  backdrop-filter: none !important;
+}

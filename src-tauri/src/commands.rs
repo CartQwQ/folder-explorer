@@ -375,10 +375,16 @@ pub async fn take_search_initial() -> R<String> {
     Ok(windows_mgr::take_search_initial())
 }
 
-/// Started by Windows' Yeni ▸ Folder Explorer grubu: the desktop makes the group once it is ready.
+/// 等桌面完成初始化和事件订阅后执行，切换语言重载时不重复执行。
 #[tauri::command]
-pub async fn take_launch_new_group() -> R<bool> {
-    Ok(windows_mgr::take_launch_new_group())
+pub async fn run_launch_action(app: AppHandle) -> R<()> {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Some(i) = crate::shell_new::launch_index(&std::env::args().collect::<Vec<_>>()) {
+            windows_mgr::desktop_action(&app, crate::shell_new::ENTRIES[i].0);
+        }
+    });
+    Ok(())
 }
 
 #[tauri::command]

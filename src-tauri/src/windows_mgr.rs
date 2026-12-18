@@ -22,8 +22,6 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 use crate::{desktop_window, quiet, store, util};
 
 static PENDING_SEARCH: Mutex<Option<String>> = Mutex::new(None);
-/// Started by `--new-group` (Windows' Yeni ▸ menu while the app was not running).
-static LAUNCH_NEW_GROUP: AtomicBool = AtomicBool::new(false);
 
 pub struct TrayState {
     pub lock: CheckMenuItem<Wry>,
@@ -34,7 +32,7 @@ pub struct TrayState {
 }
 
 /// Tray and window texts by menu id / window label, in the UI language.
-fn text(id: &str) -> &'static str {
+pub(crate) fn text(id: &str) -> &'static str {
     use crate::lang::t;
     match id {
         "settings" => t("Settings", "Ayarlar", "设置"),
@@ -43,7 +41,8 @@ fn text(id: &str) -> &'static str {
         "quit" => t("Quit", "Çıkış", "退出"),
         "addapp" => t("Add app…", "Uygulama ekle…", "添加应用…"),
         "new" => t("New", "Yeni", "新建"),
-        "newgroup" => t("Group", "Grup", "分组"),
+        "newgroup" => crate::shell_new::menu_text(),
+        "widgets" => t("Add widget…", "Araç ekle…", "添加小组件…"),
         "newsmart" => t("Smart group", "Akıllı grup", "智能分组"),
         "newlive" => t("Live folder", "Canlı klasör", "实时文件夹"),
         "newfrequent" => t("Most used", "En çok kullanılanlar", "最常使用"),
@@ -316,24 +315,11 @@ pub fn take_search_initial() -> String {
     PENDING_SEARCH.lock().unwrap().take().unwrap_or_default()
 }
 
-/// Tray Yeni ▸ Grup and Windows' Yeni ▸ Folder Explorer grubu: the desktop comes to the front
-/// with a new, empty group whose name is being edited.
-pub fn new_group(app: &AppHandle) {
+/// 托盘、Windows 右键、冷启动共用同一条命令路径。
+pub fn desktop_action(app: &AppHandle, id: &str) {
     desktop_window::set_raised(true, true);
-    let _ = app.emit_to("desktop", "tray-action", TrayAction { action: "new-group" });
-}
-
-pub fn set_launch_new_group() {
-    LAUNCH_NEW_GROUP.store(true, Ordering::SeqCst);
-}
-
-/// The desktop asks once it is ready; true = make the group now (the desktop is raised already).
-pub fn take_launch_new_group() -> bool {
-    let pending = LAUNCH_NEW_GROUP.swap(false, Ordering::SeqCst);
-    if pending {
-        desktop_window::set_raised(true, true);
-    }
-    pending
+    let action = if id == "newgroup" { "new-group" } else { id };
+    let _ = app.emit_to("desktop", "tray-action", TrayAction { action });
 }
 
 pub fn hide_search(app: &AppHandle) {
@@ -385,8 +371,9 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
     let quit_item = item("quit")?;
     let add_app = item("addapp")?;
     // ids = the desktop's menu actions (runMenuAction); "newgroup" keeps its own path (new_group)
+    let new_group_item = item("newgroup")?;
+    let widgets = item("widgets")?;
     let new_items = [
-        item("newgroup")?,
         item("newsmart")?,
         item("newlive")?,
         item("newfrequent")?,
@@ -397,11 +384,11 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
     let new_refs: Vec<&dyn IsMenuItem<Wry>> = new_items.iter().map(|i| i as _).collect();
     let new_menu = Submenu::with_id_and_items(app, "new", text("new"), true, &new_refs).map_err(|e| e.to_string())?;
     let edit_icons = item("editicons")?;
-    let menu = Menu::with_items(app, &[&new_menu, &edit_icons, &add_app, &settings_item, &lock, &win_icons, &sep, &quit_item])
+    let menu = Menu::with_items(app, &[&new_group_item, &widgets, &new_menu, &edit_icons, &add_app, &settings_item, &lock, &win_icons, &sep, &quit_item])
         .map_err(|e| e.to_string())?;
 
     let mut items = new_items.to_vec();
-    items.extend([edit_icons, add_app, settings_item, quit_item]);
+    items.extend([new_group_item, widgets, edit_icons, add_app, settings_item, quit_item]);
     app.manage(TrayState { lock: lock.clone(), win_icons: win_icons.clone(), items, new_menu });
 
     let mut builder = TrayIconBuilder::with_id("main")
@@ -412,12 +399,8 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
             "settings" => {
                 let _ = open_settings(app);
             }
-            "newgroup" => new_group(app),
-            id @ ("newsmart" | "newlive" | "newfrequent" | "newfence" | "newheading" | "newdivider" | "editicons") => {
-                // like "Yeni grup": the desktop comes to the front, the new block lands in the first free cell
-                desktop_window::set_raised(true, true);
-                let _ = app.emit_to("desktop", "tray-action", TrayAction { action: id });
-            }
+            id @ ("newgroup" | "widgets" | "newsmart" | "newlive" | "newfrequent"
+                | "newfence" | "newheading" | "newdivider" | "editicons") => desktop_action(app, id),
             "addapp" => {
                 // shown in the desktop window, which comes to the front for it
                 desktop_window::set_raised(true, true);

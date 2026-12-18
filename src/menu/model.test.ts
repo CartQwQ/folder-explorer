@@ -26,8 +26,8 @@ describe("native group menu", () => {
   const ids = (fence: boolean, collapsed?: boolean) => groupMenu(fence, collapsed).map((item) => item.sep ? "-" : item.id);
 
   it("opens a plain group and folds a fence", () => {
-    expect(ids(false)).toEqual(["group:open", "group:rename", "group:settings", "-", "group:dissolve", "group:delete"]);
-    expect(ids(true)).toEqual(["group:collapse", "group:rename", "group:settings", "-", "group:dissolve", "group:delete"]);
+    expect(ids(false)).toEqual(["group:open", "group:rename", "group:preset", "group:settings", "-", "group:dissolve", "group:delete"]);
+    expect(ids(true)).toEqual(["group:collapse", "group:rename", "group:preset", "group:settings", "-", "group:dissolve", "group:delete"]);
   });
 
   it("labels the fold entry by the fence's state", () => {
@@ -41,14 +41,30 @@ describe("native group menu", () => {
     expect(dissolve(true)).toBe(t.fence.dissolve);
   });
 
-  it("includes a folder size submenu with the current span checked", () => {
-    const menu = groupMenu(false, false, "large-3x3");
+  it("includes a folder size submenu with multi-shape ColorOS spans, highlight-first, sort & presets", () => {
+    const menu = groupMenu(false, false, "large-3x3", { available: true, active: true }, true);
     const size = menu.find((item) => item.id === "group:size");
     expect(size?.items?.map((item) => [item.id, item.checked])).toEqual([
       ["group:size:small", false],
+      ["group:size:2x1", false],
+      ["group:size:1x2", false],
       ["group:size:2x2", false],
+      ["group:size:3x2", false],
+      ["group:size:2x3", false],
       ["group:size:3x3", true],
+      ["group:size:3x4", false],
       ["group:size:fence", false],
+    ]);
+    const hi = menu.find((item) => item.id === "group:highlightFirst");
+    expect(hi?.checked).toBe(true);
+    const sort = menu.find((item) => item.id === "group:sort");
+    expect(sort?.items?.map((i) => i.id)).toEqual(["group:sort:name", "group:sort:usage", "group:sort:type"]);
+    const preset = menu.find((item) => item.id === "group:preset");
+    expect(preset?.items?.map((i) => i.id)).toEqual([
+      "group:preset:frosted",
+      "group:preset:dark",
+      "group:preset:clear",
+      "group:preset:default",
     ]);
   });
 });

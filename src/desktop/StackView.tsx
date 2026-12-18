@@ -8,7 +8,7 @@ import type { GridInfo } from "../layout/grid";
 import { isFolderId } from "../layout/model";
 import { tween } from "../settings";
 import type { OpenStyle } from "../types";
-import { closePanel } from "./actions";
+import { closePanel, finishClosePanel } from "./actions";
 import { useDrag } from "./dnd";
 import { fanMotion, openStyleOf } from "./fx";
 import { entryId, LiveImage, useEntryHandlers, useIconEl, type Entry } from "./GroupContent";
@@ -39,6 +39,8 @@ export function StackFan({ panel, entries, rect, g }: { panel: PanelState; entri
     panelGrid.cellW = g.cellW;
     panelGrid.folderId = panel.stack[0];
     panelGrid.items = null;
+    panelGrid.filtered = false;
+    panelGrid.shown = entries.map(entryId);
   });
 
   const cx = rect.left + rect.width / 2;
@@ -52,18 +54,21 @@ export function StackFan({ panel, entries, rect, g }: { panel: PanelState; entri
   const drop = up ? 0 : Math.max(0, g.cellH - size) * 0.7;
   const spots = fanLayout(entries.length, step, side, up).map((s) => ({ ...s, y: s.y + drop }));
 
+  const closing = panel.closing;
   return (
-    <motion.div className="fan-overlay" style={{ zIndex: 30 }}>
+    <motion.div className="fan-overlay" style={{ zIndex: 30, pointerEvents: closing ? "none" : undefined }}>
       <motion.div
         className="fan-overlay"
         initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
+        animate={{ opacity: closing ? 0 : 1 }}
         transition={tween(settings, 0.2)}
+        onAnimationComplete={() => {
+          if (closing) finishClosePanel(panel.session);
+        }}
         style={{ background: "rgba(0,0,0,0.22)" }}
         onPointerDown={(e) => {
           e.stopPropagation();
-          if (Date.now() - panel.openedAt > 250) closePanel();
+          if (e.button === 0) closePanel();
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -71,7 +76,7 @@ export function StackFan({ panel, entries, rect, g }: { panel: PanelState; entri
         }}
       />
       {entries.map((e, i) => (
-        <FanItem key={entryId(e)} entry={e} spot={spots[i]} cx={cx} cy={cy} size={size} side={side} index={i} openStyle={openStyle} />
+        <FanItem key={entryId(e)} entry={e} spot={spots[i]} cx={cx} cy={cy} size={size} side={side} index={i} openStyle={openStyle} closing={closing} />
       ))}
     </motion.div>
   );
@@ -86,6 +91,7 @@ function FanItem({
   side,
   index,
   openStyle,
+  closing,
 }: {
   entry: Entry;
   spot: FanSpot;
@@ -95,6 +101,7 @@ function FanItem({
   side: 1 | -1;
   index: number;
   openStyle: OpenStyle;
+  closing: boolean;
 }) {
   const animation = useAnimation();
   const id = entryId(entry);
@@ -110,9 +117,8 @@ function FanItem({
       data-selected={h.selected}
       style={{ ...m.style, left: cx + spot.x - size / 2, top: cy + spot.y - size / 2, width: size, height: size }}
       initial={m.home}
-      animate={m.shown}
-      exit={{ ...m.home, transition: m.close }}
-      transition={m.open}
+      animate={closing ? m.home : m.shown}
+      transition={closing ? m.close : m.open}
       onPointerDown={h.onPointerDown}
       onDoubleClick={h.onDoubleClick}
       onContextMenu={h.onContextMenu}

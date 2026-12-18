@@ -38,6 +38,10 @@ export type Toast = {
 };
 
 export type PanelState = {
+  /** Monotonic session ID: same-folder interrupt reuses session; cross-folder switch mounts fresh instance. */
+  session: number;
+  /** True while the panel is animating closed (pointer-events off; desktop card stays hidden until finish). */
+  closing: boolean;
   stack: string[]; // folder ids, top-level first
   monitorId: string;
   origin: { x: number; y: number; w: number; h: number } | null; // window coords of the folder tile
@@ -50,7 +54,13 @@ export type PanelState = {
   openedAt: number;
 };
 
+/** True when a folder panel is actively open (not mid-close). */
+export function isPanelOpen(panel: PanelState | null): panel is PanelState {
+  return !!panel && !panel.closing;
+}
+
 export type DialogState =
+  | { kind: "widget"; id: string; preview?: import("../types").MusicStyle }
   | { kind: "addApp"; placement: Placement | null }
   | { kind: "customize"; id: string; focus?: "rule" | "source" }
   | { kind: "confirmDeleteFolder"; folderIds: string[]; files: string[] }
@@ -75,8 +85,6 @@ type DeskState = {
   pages: Record<string, number>;
   selection: Set<string>;
   panel: PanelState | null;
-  /** large-folder id whose panel is mid-close flight so its desktop card stays hidden until touchdown */
-  closingLargeId: string | null;
   dialog: DialogState;
   rename: RenameState;
   toasts: Toast[];
@@ -99,7 +107,6 @@ export const useDesk = create<DeskState>(() => ({
   pages: {},
   selection: new Set(),
   panel: null,
-  closingLargeId: null,
   dialog: null,
   rename: null,
   toasts: [],
@@ -574,13 +581,17 @@ export function selectOnly(ids: string[]) {
   set({ selection: new Set(ids) });
 }
 
-// The desktop window is raised over the app windows only while a panel or dialog is open, however
-// it was opened (click, group settings, tray, "Yeni ▸ Grup", search…); back behind the apps as soon
-// as nothing is open.
+// Only raise the desktop window over app windows for modal dialogs (or explicit callers such as
+// SearchView / tray actions). Opening a normal desktop folder stays naturally on the desktop layer
+// behind foreground apps so it never occludes active windows; once nothing is open, return behind apps.
 useDesk.subscribe((s, prev) => {
-  const open = !!(s.panel || s.dialog);
-  const was = !!(prev.panel || prev.dialog);
-  if (open !== was) api.raiseDesktop(open).catch(() => {});
+  if (s.dialog && !prev.dialog) {
+    api.raiseDesktop(true).catch(() => {});
+    return;
+  }
+  const open = isPanelOpen(s.panel) || !!s.dialog;
+  const was = isPanelOpen(prev.panel) || !!prev.dialog;
+  if (!open && (was || s.raised)) api.raiseDesktop(false).catch(() => {});
 });
 
 // Explorer's hidden desktop view keeps the same selection, so tools that read the desktop's

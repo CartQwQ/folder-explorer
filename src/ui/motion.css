@@ -1,0 +1,96 @@
+:root {
+  --ui-speed: 1;
+  --ui-quick: calc(135ms / var(--ui-speed));
+  --ui-base: calc(220ms / var(--ui-speed));
+  --ui-settle: calc(320ms / var(--ui-speed));
+  --ui-sweep: calc(680ms / var(--ui-speed));
+  --ui-out: cubic-bezier(.18, .8, .21, 1);
+  --ui-spring: cubic-bezier(.22, 1.24, .36, 1);
+}
+
+@keyframes ui-rise {
+  from { opacity: .3; translate: 0 7px; }
+}
+@keyframes ui-pop {
+  from { opacity: .4; scale: .8; }
+}
+@keyframes ui-press {
+  from { scale: .91; }
+}
+
+/* 高亮单独移动，不缩放按钮的文字或命中区。 */
+:is(.settings-nav, .seg, .mini-seg, .tabs, .group-tabs) {
+  position: relative;
+  isolation: isolate;
+}
+.choice-track {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 7px;
+  background: var(--accent);
+  transition: translate var(--ui-base) var(--ui-out), width var(--ui-base) var(--ui-out),
+    height var(--ui-base) var(--ui-out), background-color var(--ui-quick);
+}
+.tabs .choice-track { background: var(--hover); }
+
+:is(.btn, .ql-btn, .look-reset, .tab, .mini-seg button, .seg button, .swatch, .app-row,
+    .nav-item, .crumb, .group-tab-add, .toast button, .fence-btn,
+    .panel-filter-clear, .fe-widget button:not(.w-resize, .w-more)) {
+  transition: background-color var(--ui-quick), border-color var(--ui-quick), color var(--ui-quick),
+    box-shadow var(--ui-quick), scale var(--ui-base) var(--ui-spring);
+}
+:is(.btn, .ql-btn, .look-reset, .swatch, .crumb, .group-tab-add, .toast button,
+    .fence-btn, .panel-filter-clear, .fe-widget button:not(.w-resize), .panel-nav-btn, .panel-edit):enabled:active {
+  scale: .93;
+  transition-duration: calc(65ms / var(--ui-speed));
+}
+:is(.input, .group-note, .panel-filter-pill, .ql-row, .ql-cell, .tile .tile-bg) {
+  transition: background-color var(--ui-quick), border-color var(--ui-quick), box-shadow var(--ui-quick);
+}
+:is(.unsaved, .tab-page, .panel-empty, .panel-locked, .ql-textwrap, .ql-list, .ql-grid, .ql-info) {
+  animation: ui-rise var(--ui-base) var(--ui-out);
+}
+:is(.swatch[data-active="true"], .theme-badge, .panel-filter-clear, .panel-filter-count) {
+  animation: ui-pop var(--ui-base) var(--ui-spring);
+}
+
+/* 只动选区，避免把额外的位移叠到拖动、缩放和飞行动画上。 */
+:root:not([data-busy]) :is(.tile[data-selected="true"], [data-filter-active] .tile) .tile-bg {
+  animation: ui-press var(--ui-base) var(--ui-spring);
+}
+:root:not([data-busy]) .selection-check {
+  animation: ui-pop var(--ui-base) var(--ui-spring);
+}
+.panel-title, .crumbs, .panel-grid-frame { transition: top var(--ui-base) var(--ui-out); }
+.panel-heading { transition: height var(--ui-base) var(--ui-out); }
+.panel-filter-pill {
+  transform-origin: 85% 50%;
+  animation: filter-reveal var(--ui-settle) var(--ui-out);
+}
+@keyframes filter-reveal {
+  from { opacity: 0; transform: translateY(-5px) scale(.65, .8); }
+}
+.panel-nav-btn svg, .nav-item svg, .ql-cell-icon, .app-row img {
+  transition: scale var(--ui-base) var(--ui-spring), rotate var(--ui-base) var(--ui-out);
+}
+.panel-nav-btn[aria-expanded="true"] svg { rotate: -12deg; scale: 1.15; }
+.nav-item:hover svg, .ql-cell:hover .ql-cell-icon, .app-row:hover img { scale: 1.1; }
+.panel-nav-btn:active svg, .nav-item:active svg { scale: .86; }
+
+/* 所有 WebView 都跟随应用设置，桌面额外跟随静默状态。 */
+:is(:root, .desktop-root)[data-reduced] *,
+:is(:root, .desktop-root)[data-reduced] *::before,
+:is(:root, .desktop-root)[data-reduced] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root *, :root *::before, :root *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .liquid-light, .liquid-skin::after { display: none; }
+}

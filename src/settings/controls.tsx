@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { locale, t } from "../i18n";
+import { ChoiceTrack } from "../ui/ChoiceTrack";
 
 /** "50%" in English, "%50" in Turkish. */
 export const pct = (v: number) => new Intl.NumberFormat(locale(), { style: "percent" }).format(v);
@@ -27,6 +28,7 @@ export type SegOption<T> = { v: T; label: string; icon?: ReactNode };
 export function Seg<T extends string | number>({ value, options, onChange }: { value: T; options: SegOption<T>[]; onChange: (v: T) => void }) {
   return (
     <div className="seg">
+      <ChoiceTrack value={value} />
       {options.map((o) => (
         <button key={String(o.v)} data-active={o.v === value} aria-pressed={o.v === value} onClick={() => onChange(o.v)}>
           {o.icon}

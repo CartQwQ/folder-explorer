@@ -6,6 +6,12 @@
     "desktop"
   ],
   "permissions": [
+    "allow-media-session",
+    "allow-music-spectrum",
+    "allow-open-settings-window",
+    "allow-wallpaper-samples",
+    "allow-system-metrics",
+    "allow-scene-windows",
     "allow-begin-native-drop",
     "allow-classic-menu",
     "allow-clipboard-files",
@@ -57,7 +63,7 @@
     "allow-show-properties",
     "allow-show-search",
     "allow-start-drag-out",
-    "allow-take-launch-new-group",
+    "allow-run-launch-action",
     "allow-unwatch-folder",
     "allow-watch-folder"
   ]

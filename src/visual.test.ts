@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cellMetrics } from "./layout/grid";
+import { normalizeLook } from "./layout/model";
 import {
   DEFAULT_SETTINGS,
   groupBoxParts,
@@ -29,6 +30,13 @@ import {
 
 const at = (h: number, m = 0, s = 0) => new Date(2026, 9, 24, h, m, s);
 const HOUR = 3600_000;
+
+it("keeps liquid glass across settings and individual group reloads", () => {
+  const saved = normalizeSettings({ folders: { style: "liquid", preview: 2, radius: 0.17 } });
+  expect(saved.folders).toMatchObject({ style: "liquid", preview: 2, radius: 0.17 });
+  expect(normalizeLook({ panelStyle: "liquid" })).toEqual({ panelStyle: "liquid" });
+  expect(normalizeSettings({ folders: { style: "unknown" } }).folders.style).toBe(DEFAULT_SETTINGS.folders.style);
+});
 
 describe("day / night", () => {
   it("is night between nightStart and dayStart", () => {

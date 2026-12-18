@@ -119,9 +119,14 @@
   color: rgb(var(--panel-fg-rgb));
 }
 
-.group-tab[data-active="true"] {
+.group-tabs .choice-track {
   background: rgba(var(--panel-fg-rgb), 0.16);
-  border-color: rgba(var(--panel-fg-rgb), 0.16);
+  border: 1px solid rgba(var(--panel-fg-rgb), 0.16);
+  border-bottom: none;
+  border-radius: 10px 10px 0 0;
+}
+
+.group-tab[data-active="true"] {
   color: rgb(var(--panel-fg-rgb));
   font-weight: 600;
 }

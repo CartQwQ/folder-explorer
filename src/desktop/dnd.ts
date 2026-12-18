@@ -4,10 +4,25 @@ import { motionValue } from "motion/react";
 import { create } from "zustand";
 import { api } from "../api";
 import { t } from "../i18n";
-import { FENCE_TITLE, fenceGeometry, fenceHit, fenceOf, isBlock, isFence, isLarge, slotAt, snapMove, snapResize } from "../layout/blocks";
+import {
+  FENCE_TITLE,
+  fenceGeometry,
+  fenceHit,
+  fenceOf,
+  isBlock,
+  isFence,
+  isLarge,
+  largeFolderGeometry,
+  largeOf,
+  planLargePage,
+  slotAt,
+  snapMove,
+  snapResize,
+} from "../layout/blocks";
 import { cellAt, cellKey, cellXY, gridAt, iconBox, ICON_TOP, primaryGrid, type GridInfo } from "../layout/grid";
 import {
   acceptsDrops,
+  dragOccupancy,
   isFolderId,
   isHeadingId,
   isInside,
@@ -15,7 +30,6 @@ import {
   moveIntoFolder,
   moveToCell,
   nearestFree,
-  occupancy,
   pageCount,
   removeIds,
   resizeSpan,
@@ -24,14 +38,14 @@ import {
 } from "../layout/model";
 import { setActiveTab } from "../layout/smart";
 import type { Placement } from "../types";
-import { closePanel, currentPanelFolder, deleteIds, openFolder, panelBack, panelEnter } from "./actions";
+import { abortClosingPanel, closePanel, currentPanelFolder, deleteIds, openFolder, panelBack, panelEnter } from "./actions";
 import { dropKindOf, dropOnApp, notePlainClick, realDirOf, resetPlainClick, warmDropKinds } from "./interaction";
 import { displayToChildIndex } from "./kinds";
 import { jiggling, takeLongPress } from "./Jiggle";
 import { lockedOnPath } from "./locks";
-import { fenceBodies, flyFrom, iconEls, panelGrid } from "./registry";
+import { fenceBodies, flyFrom, iconEls, largeSlotElOf, panelGrid } from "./registry";
 import { playSound } from "./sounds";
-import { commit, refreshItems, replaceLayout, setPage, toast, useDesk } from "./store";
+import { commit, isPanelOpen, refreshItems, replaceLayout, setPage, toast, useDesk } from "./store";
 
 export const RECYCLE_ID = "::{645ff040-5081-101b-9f08-00aa002f954e}";
 
@@ -54,39 +68,55 @@ export type DragVisual = {
   cellW: number;
 };
 
-type Marquee = { x0: number; y0: number; x1: number; y1: number } | null;
+export const marqueeBox = { left: motionValue(0), top: motionValue(0), width: motionValue(0), height: motionValue(0) };
 
 /** A fence / heading being moved or resized: where it will land (`to` carries its w × h). */
 export type BlockPreview = { id: string; mode: "move" | "resize"; to: Placement; extraPage: string | null };
 
-export const useDrag = create<{ drag: DragVisual | null; marquee: Marquee; external: DropTarget; block: BlockPreview | null }>(() => ({
+export const useDrag = create<{ drag: DragVisual | null; marquee: boolean; external: DropTarget; block: BlockPreview | null }>(() => ({
   drag: null,
-  marquee: null,
+  marquee: false,
   external: null,
   block: null,
 }));
 
 /** Pointer position (window coords) and grab offset, read by the drag ghost. */
 export const ghost = { x: motionValue(0), y: motionValue(0), offX: 0, offY: 0 };
+// 卡片逐帧跟手，只有吸附格变化时才更新 React 状态。
+export const blockGhost = { x: motionValue(0), y: motionValue(0) };
+export const liftScale = { card: 1.045, icon: 1.13, merge: 0.83 };
+
+export function isMergeTarget(kind: NonNullable<DropTarget>["kind"] | undefined) {
+  return kind === "merge" || kind === "into" || kind === "app";
+}
 
 const desk = () => useDesk.getState();
-const setDrag = (patch: Partial<DragVisual> | null) => {
-  if (patch === null) useDrag.setState({ drag: null });
-  else {
-    const cur = useDrag.getState().drag;
-    if (!cur) return;
-    // skip no-op updates: this runs every animation frame while dragging
-    let changed = false;
-    for (const [k, v] of Object.entries(patch)) {
-      if (JSON.stringify(v) !== JSON.stringify(cur[k as keyof DragVisual])) changed = true;
-    }
-    if (changed) useDrag.setState({ drag: { ...cur, ...patch } });
+function samePlacement(a: Placement, b: Placement) {
+  return a === b || (a.m === b.m && a.p === b.p && a.c === b.c && a.r === b.r && a.w === b.w && a.h === b.h);
+}
+
+function sameTarget(a: DropTarget, b: DropTarget): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === "cell" && b.kind === "cell") {
+    const x = a.displaced, y = b.displaced;
+    return samePlacement(a.placement, b.placement) && (x === y || !!(x && y && x.id === y.id && samePlacement(x.to, y.to)));
   }
+  if (a.kind === "reorder" && b.kind === "reorder") return a.folderId === b.folderId && a.index === b.index;
+  if (a.kind === "into" && b.kind === "into") return a.folderId === b.folderId;
+  return "id" in a && "id" in b && a.id === b.id;
+}
+
+const setDrag = (patch: { target: DropTarget } | { extraPage: string }) => {
+  const cur = useDrag.getState().drag;
+  if (!cur || ("target" in patch ? sameTarget(cur.target, patch.target) : cur.extraPage === patch.extraPage)) return;
+  useDrag.setState({ drag: { ...cur, ...patch } });
 };
 
 // ---------------------------------------------------------------- session
 
 type Session = {
+  real?: boolean;
   pointerId: number;
   startX: number;
   startY: number;
@@ -94,6 +124,8 @@ type Session = {
   y: number;
   id: string;
   ids: string[];
+  cells?: ReturnType<typeof dragOccupancy>;
+  children?: { source: string[]; remaining: string[] };
   started: boolean;
   ctrl: boolean;
   shift: boolean; // held now: an app under the pointer takes a group instead of opening the files
@@ -111,12 +143,21 @@ type Session = {
   panelSeen: number; // openedAt of the panel we last evaluated
   enteredPanel: boolean; // pointer has been inside that panel at least once
   fence: string | null; // the fence the dragged icon came from
-  gapFence: string | null; // the fence whose body the pointer is over
-  fenceGap: number; // reorder slot inside that fence
+  large: string | null; // the desktop large folder the dragged icon came from
+  gapFence: string | null; // the fence or large folder whose body the pointer is over
+  fenceGap: number; // reorder slot inside that fence / large folder
   onClick?: () => void; // optional single-click action (used by large-folder quick-launch tiles)
 };
 
 let s: Session | null = null;
+
+function remainingChildren(session: Session, source: string[]) {
+  if (session.children?.source !== source) {
+    const dragged = new Set(session.ids);
+    session.children = { source, remaining: source.filter((id) => !dragged.has(id)) };
+  }
+  return session.children.remaining;
+}
 
 const now = () => performance.now();
 
@@ -168,9 +209,10 @@ export function beginIconPointer(e: React.PointerEvent, id: string, fromPanel: b
     foreignBusy: false,
     lockedWarned: false,
     gap: -1,
-    panelSeen: st.panel?.openedAt ?? 0,
+    panelSeen: isPanelOpen(st.panel) ? st.panel.openedAt : 0,
     enteredPanel: fromPanel,
     fence: fromPanel ? null : fenceOf(st.layout, id),
+    large: fromPanel ? null : largeOf(st.layout, id),
     gapFence: null,
     fenceGap: -1,
     onClick,
@@ -231,26 +273,38 @@ function startDrag() {
   if (!s) return;
   s.started = true;
   s.ids = orderedSelection(s.id);
+  s.real = draggedAreRealFiles();
   warmDropKinds();
-  const el = iconEls.get(s.id);
+  const slot = s.large ? largeSlotElOf(s.large, s.id) : null;
+  const el = slot ?? iconEls.get(s.id);
   const r = el?.getBoundingClientRect();
-  ghost.offX = r ? s.startX - r.left : 24;
-  ghost.offY = r ? s.startY - r.top : 24;
-  ghost.x.set(s.x);
-  ghost.y.set(s.y);
+  const metrics = ghostSize(s);
+  // 大图标和普通格子共用图标中心，提起时保留实际的抓取点。
+  if (slot && r) {
+    metrics.size = slot.offsetWidth || metrics.size;
+    metrics.cellW = Math.max(metrics.cellW, metrics.size);
+    ghost.offX = s.startX - r.left - r.width / 2 + metrics.cellW / 2;
+    ghost.offY = s.startY - r.top - r.height / 2 + ICON_TOP + metrics.size / 2;
+  } else {
+    ghost.offX = r ? s.startX - r.left : 24;
+    ghost.offY = r ? s.startY - r.top : 24;
+  }
+  ghost.x.jump(s.x);
+  ghost.y.jump(s.y);
   useDesk.setState({ selection: new Set(s.ids), rename: null });
   if (s.fromPanel) {
     const folder = panelGrid.folderId ?? currentPanelFolder();
     const kids = panelGrid.items ?? (folder ? desk().layout.folders[folder]?.children ?? [] : []);
-    const idx = kids.indexOf(s.id);
+    const idx = panelGrid.filtered ? -1 : kids.indexOf(s.id);
     const dragged = s.ids;
     s.gap = idx < 0 ? -1 : kids.slice(0, idx).filter((k) => !dragged.includes(k)).length;
-  } else if (s.fence) {
-    // its own place in the fence, until the pointer goes elsewhere
-    const kids = desk().layout.folders[s.fence]?.children ?? [];
+  } else if (s.fence || s.large) {
+    // its own place in the fence / large folder, until the pointer goes elsewhere
+    const ownerId = (s.fence ?? s.large)!;
+    const kids = desk().layout.folders[ownerId]?.children ?? [];
     const idx = kids.indexOf(s.id);
     const dragged = s.ids;
-    s.gapFence = s.fence;
+    s.gapFence = ownerId;
     s.fenceGap = idx < 0 ? kids.length : kids.slice(0, idx).filter((k) => !dragged.includes(k)).length;
   }
   useDrag.setState({
@@ -260,11 +314,11 @@ function startDrag() {
       target:
         s.fromPanel && s.gap >= 0
           ? { kind: "reorder", folderId: panelGrid.folderId ?? currentPanelFolder()!, index: s.gap }
-          : s.fence
-            ? { kind: "reorder", folderId: s.fence, index: s.fenceGap }
+          : s.fence || s.large
+            ? { kind: "reorder", folderId: (s.fence ?? s.large)!, index: s.fenceGap }
             : null,
       extraPage: null,
-      ...ghostSize(s),
+      ...metrics,
     },
   });
   const loop = () => {
@@ -277,8 +331,15 @@ function startDrag() {
 
 function ghostSize(s: Session) {
   if (s.fromPanel) return { size: panelGrid.iconSize, cellW: panelGrid.cellW };
-  const { grids, layout } = desk();
-  const g = grids[layout.placements[s.fence ?? s.id]?.m ?? ""] ?? primaryGrid(grids);
+  const { grids, layout, settings } = desk();
+  const ownerId = s.fence ?? s.large ?? s.id;
+  const pl = layout.placements[ownerId];
+  const g = grids[pl?.m ?? ""] ?? primaryGrid(grids);
+  if (s.large && pl) {
+    const f = layout.folders[s.large];
+    const geo = largeFolderGeometry(g, pl, f?.look?.preview ?? settings.folders.preview, settings.grid.labels, f?.look?.radius ?? settings.folders.radius);
+    return { size: geo.iconSize, cellW: geo.slotSize };
+  }
   return { size: g.iconSize, cellW: g.cellW };
 }
 
@@ -301,8 +362,8 @@ function onUp(e: PointerEvent) {
       // the long press that started the icon edit mode does not open the group under it
       if (!takeLongPress(e.pointerId)) {
         if (isFolderId(id)) {
-          if (st.panel && st.panel.stack.length > 0 && st.layout.folders[id] && currentPanelFolder() !== id) panelEnter(id);
-          else if (!st.panel) openFolder(id);
+          if (isPanelOpen(st.panel) && st.panel.stack.length > 0 && st.layout.folders[id] && currentPanelFolder() !== id) panelEnter(id);
+          else if (!isPanelOpen(st.panel)) openFolder(id);
         } else if (onClick && !jiggling()) {
           onClick();
         }
@@ -354,7 +415,7 @@ function tick() {
   const y = s.y;
 
   // leaving the window area for another app's window -> native OLE drag
-  if (!s.foreignBusy && now() - s.lastForeign > 140 && draggedAreRealFiles()) {
+  if (!s.foreignBusy && now() - s.lastForeign > 140 && s.real) {
     s.lastForeign = now();
     api
       .cursorOverForeignWindow()
@@ -364,7 +425,7 @@ function tick() {
       .catch(() => {});
   }
 
-  if (st.panel && panelGrid.panelEl) {
+  if (isPanelOpen(st.panel) && panelGrid.panelEl) {
     if (s.panelSeen !== st.panel.openedAt) {
       s.panelSeen = st.panel.openedAt;
       s.enteredPanel = false;
@@ -427,8 +488,8 @@ function evaluateDesktop(x: number, y: number) {
   } else s.edgeKey = "";
 
   const { c, r } = cellAt(g, lx, ly);
-  const exclude = new Set(s.ids);
-  const occ = occupancy(layout, exclude);
+  s.cells ??= dragOccupancy(s.ids);
+  const occ = s.cells(layout);
   const occupant = occ.get(cellKey(g.monitorId, page, c, r));
   const cellTarget = (displaced: { id: string; to: Placement } | null): DropTarget => ({
     kind: "cell",
@@ -444,7 +505,7 @@ function evaluateDesktop(x: number, y: number) {
   }
   // every cell a fence or large folder covers is that group; a heading's cells send the icon to the nearest free one
   if (isFence(layout, occupant)) return evaluateFence(occupant, g, lx, ly, wasInFence);
-  if (isLarge(layout, occupant)) return setDrag({ target: groupTarget(occupant, openFolder) });
+  if (isLarge(layout, occupant)) return evaluateLarge(occupant, g, lx, ly, wasInFence);
   if (isHeadingId(occupant)) {
     hover(`cell:${c}:${r}`);
     return setDrag({ target: cellTarget(null) });
@@ -474,7 +535,7 @@ function evaluateDesktop(x: number, y: number) {
     let to: Placement;
     if (origin && origin.m === g.monitorId && origin.p === page) to = origin;
     else {
-      occ.set(cellKey(g.monitorId, page, c, r), s.ids[0]);
+      // 当前格已有 occupant，找空位时无需覆盖共享占格表。
       to = nearestFree(occ, grids, { m: g.monitorId, p: page, c, r });
     }
     return setDrag({ target: cellTarget({ id: occupant, to }) });
@@ -506,7 +567,8 @@ function evaluatePanel(x: number, y: number) {
   if (y < rect.top + 28) el.scrollTop -= 10;
   else if (y > rect.bottom - 28) el.scrollTop += 10;
 
-  const children = (panelGrid.items ?? layout.folders[folderId].children).filter((c) => !s!.ids.includes(c));
+  if (panelGrid.filtered) return setDrag({ target: null });
+  const children = remainingChildren(s, panelGrid.items ?? layout.folders[folderId].children);
   const { cols, cellW, cellH, padX, padY } = panelGrid;
   const lx = x - rect.left - padX;
   const ly = y - rect.top - padY + el.scrollTop;
@@ -548,6 +610,7 @@ function groupTarget(folderId: string, openAfter: (id: string) => void): DropTar
   const f = layout.folders[folderId];
   const dwell = hover(`into:${folderId}`);
   if (!f || s.ids.some((id) => isFolderId(id) && isInside(layout, folderId, id))) return null;
+  if (s.ids.every((id) => f.children.includes(id))) return null;
   if (f.kind === "frequent" || (f.kind === "live" && !draggedAreRealFiles())) return null;
   if (dwell > 950 && acceptsDrops(f) && f.display !== "stack" && f.display !== "fence" && !lockedOnPath(folderId)) {
     s.hoverSince = now() + 10_000;
@@ -615,7 +678,7 @@ function evaluateFence(fenceId: string, g: GridInfo, lx: number, ly: number, was
     if (ly < geo.bodyY + 18) el.scrollTop -= 8;
     else if (ly > geo.y + geo.h - 18) el.scrollTop += 8;
   }
-  const children = f.children.filter((c) => !s!.ids.includes(c));
+  const children = remainingChildren(s, f.children);
   const { col, row, slot } = slotAt(hit.bx, hit.by, geo.cols, geo.cellW, geo.cellH, children.length);
   s.gapFence = fenceId;
   // coming in from elsewhere the gap starts at the end (dropping on a child's icon stays possible)
@@ -637,11 +700,79 @@ function evaluateFence(fenceId: string, g: GridInfo, lx: number, ly: number, was
   setDrag({ target: { kind: "reorder", folderId: fenceId, index: s.fenceGap } });
 }
 
+/**
+ * Pointer over a desktop large folder:
+ * - Dragging icons that already belong to this large folder smoothly reorders within its icon grid
+ *   (zero black drop highlight, zero involuntary move-to-end). Hovering the overflow cluster opens the panel.
+ * - Dragging external desktop items onto the large folder accepts them into the group.
+ */
+function evaluateLarge(largeId: string, g: GridInfo, lx: number, ly: number, wasInFence: string | null) {
+  if (!s) return;
+  const { layout, settings } = desk();
+  const f = layout.folders[largeId];
+  const pl = layout.placements[largeId];
+  if (!f || !pl || s.ids.some((id) => isFolderId(id) && isInside(layout, largeId, id))) return setDrag({ target: null });
+  if (!acceptsDrops(f)) {
+    hover(`large:${largeId}`);
+    return setDrag({ target: f.kind === "live" && draggedAreRealFiles() ? { kind: "into", folderId: largeId } : null });
+  }
+  const sameParent = s.ids.every((id) => f.children.includes(id));
+  if (!sameParent) {
+    return setDrag({ target: groupTarget(largeId, openFolder) });
+  }
+  const geo = largeFolderGeometry(g, pl, f.look?.preview ?? settings.folders.preview, settings.grid.labels, f.look?.radius ?? settings.folders.radius);
+  const cardEl = iconEls.get(largeId);
+  const pageReq = Math.max(0, Number.parseInt(cardEl?.dataset.page ?? "0", 10) || 0);
+  const plan = planLargePage(geo.cols, geo.rows, f.children.length, pageReq, !!f.look?.highlightFirst);
+  const { x: ox, y: oy } = cellXY(g, pl.c, pl.r);
+  const gridW = geo.cols * geo.slotSize + Math.max(0, geo.cols - 1) * geo.gap;
+  const gridH = geo.rows * geo.slotSize + Math.max(0, geo.rows - 1) * geo.gap;
+  const gx = ox + geo.inset + (geo.cardW - gridW) / 2;
+  const gy = oy + geo.inset + (geo.cardH - gridH) / 2;
+  const step = Math.max(1, geo.slotSize + geo.gap);
+  const col = Math.min(geo.cols - 1, Math.max(0, Math.floor((lx - gx) / step)));
+  const row = Math.min(geo.rows - 1, Math.max(0, Math.floor((ly - gy) / step)));
+  const children = remainingChildren(s, f.children);
+  const localCell = row * geo.cols + col;
+  const lastCell = geo.cols * geo.rows - 1;
+  if (plan.hasOverflow && localCell >= lastCell) {
+    if (hover(`lmore:${largeId}`) > 650 && !lockedOnPath(largeId)) {
+      s.hoverSince = now() + 10_000;
+      openFolder(largeId);
+    }
+  }
+  let localIdx: number;
+  if (plan.highlightActive) {
+    if (col <= 1 && row <= 1) localIdx = 0;
+    else if (row < 2) localIdx = 1 + row * (geo.cols - 2) + (col - 2);
+    else localIdx = 1 + 2 * (geo.cols - 2) + (row - 2) * geo.cols + col;
+  } else {
+    localIdx = localCell;
+  }
+  const maxIdx = Math.min(children.length, plan.start + plan.directCount);
+  const slot = Math.min(maxIdx, Math.max(plan.start, plan.start + localIdx));
+  s.gapFence = largeId;
+  if (wasInFence !== largeId || s.fenceGap < 0 || s.fenceGap > children.length) {
+    const origIdx = f.children.indexOf(s.id);
+    s.fenceGap = origIdx < 0 ? slot : Math.min(children.length, f.children.slice(0, origIdx).filter((k) => !s!.ids.includes(k)).length);
+  }
+  if (slot !== s.fenceGap) {
+    if (hover(`lslot:${largeId}:${slot}`) > 65) s.fenceGap = slot;
+  } else hover(`lslot:${largeId}:${slot}`);
+  setDrag({ target: { kind: "reorder", folderId: largeId, index: s.fenceGap } });
+}
+
 // ---------------------------------------------------------------- drop
 
-function rememberFly(ids: string[], x: number, y: number) {
+function rememberFly({ ids, size, cellW, target }: DragVisual, x: number, y: number) {
   const at = Date.now();
-  ids.forEach((id, i) => flyFrom.set(id, { x: x - ghost.offX + i * 6, y: y - ghost.offY + i * 6, at }));
+  const scale = isMergeTarget(target?.kind) ? liftScale.merge : liftScale.icon;
+  ids.forEach((id, i) => flyFrom.set(id, {
+    x: x - ghost.offX + cellW / 2 + i * 5,
+    y: y - ghost.offY + ICON_TOP + size / 2 + i * 4,
+    size: size * scale,
+    at,
+  }));
 }
 
 function endDrag(target: DropTarget) {
@@ -649,11 +780,11 @@ function endDrag(target: DropTarget) {
   detach();
   s = null;
   const visual = useDrag.getState().drag;
+  if (sess?.started && visual) rememberFly(visual, sess.x, sess.y);
   useDrag.setState({ drag: null });
   if (!sess || !sess.started || !visual) return;
   const ids = sess.ids;
   const { layout, grids, settings } = desk();
-  rememberFly(ids, sess.x, sess.y);
 
   if (!target) return; // icons fly back home
   switch (target.kind) {
@@ -668,12 +799,12 @@ function endDrag(target: DropTarget) {
       flyFrom.delete(target.id);
       commit(r.layout);
       playSound("merge");
-      const inPanel = !!desk().panel;
+      const inPanel = isPanelOpen(desk().panel);
       window.setTimeout(() => {
         if (inPanel) {
           panelEnter(r.folderId);
           const p = desk().panel;
-          if (p) useDesk.setState({ panel: { ...p, editTitle: true } });
+          if (isPanelOpen(p)) useDesk.setState({ panel: { ...p, editTitle: true } });
         } else openFolder(r.folderId, { editTitle: true });
       }, 260);
       break;
@@ -703,17 +834,23 @@ function endDrag(target: DropTarget) {
     }
     case "reorder": {
       // a filtered grid (a tabs group's "Genel" tab) counts its slots among the shown ids only
+      const curChildren = layout.folders[target.folderId]?.children ?? [];
       const index =
-        panelGrid.items && desk().panel && panelGrid.folderId === target.folderId
-          ? displayToChildIndex(layout.folders[target.folderId]?.children ?? [], panelGrid.items, ids, target.index)
+        panelGrid.items && isPanelOpen(desk().panel) && panelGrid.folderId === target.folderId
+          ? displayToChildIndex(curChildren, panelGrid.items, ids, target.index)
           : target.index;
       const next = moveIntoFolder(layout, ids, target.folderId, index);
       if (next === layout) {
         toast(t.cantDropIntoItself);
         playSound("error");
       } else {
-        commit(next);
-        playSound("drop");
+        const nextChildren = next.folders[target.folderId]?.children ?? [];
+        const unchanged =
+          nextChildren.length === curChildren.length && nextChildren.every((c, i) => c === curChildren[i]);
+        if (!unchanged) {
+          commit(next);
+          playSound("drop");
+        }
       }
       break;
     }
@@ -734,7 +871,9 @@ function endDrag(target: DropTarget) {
     }
   }
   const after = desk().layout;
-  useDesk.setState({ selection: new Set(ids.filter((id) => after.placements[id] || isFolderId(id) || fenceOf(after, id))) });
+  useDesk.setState({
+    selection: new Set(ids.filter((id) => after.placements[id] || isFolderId(id) || fenceOf(after, id) || largeOf(after, id))),
+  });
 }
 
 export async function moveToRealFolder(ids: string[], folderItemId: string) {
@@ -807,27 +946,25 @@ function startForeignDrag() {
  * Rubber-band selection on the empty desktop. `plain` = a press without modifiers outside every
  * `[data-hit]` element: released without moving it counts towards a double-click (hide icons).
  */
-let marq: { pointerId: number; x0: number; y0: number; base: Set<string>; moved: boolean; plain: boolean } | null = null;
+type MarqueeSession = {
+  pointerId: number;
+  x0: number;
+  y0: number;
+  base: Set<string>;
+  moved: boolean;
+  plain: boolean;
+  bounds?: ReturnType<typeof selectionBounds>;
+};
+
+let marq: MarqueeSession | null = null;
 
 function marqBegin(x: number, y: number, additive: boolean, pointerId: number, plain: boolean) {
   marq = { pointerId, x0: x, y0: y, base: additive ? new Set(desk().selection) : new Set(), moved: false, plain };
-  if (!additive) useDesk.setState({ selection: new Set(), rename: null });
+  if (!additive && (desk().selection.size || desk().rename)) useDesk.setState({ selection: new Set(), rename: null });
 }
 
-function marqUpdate(x: number, y: number) {
-  if (!marq) return;
-  if (!marq.moved && Math.hypot(x - marq.x0, y - marq.y0) < 4) return;
-  marq.moved = true;
-  // hidden icons (View ▸ Show desktop icons off) are not selected
-  if (!desk().settings.behavior.showIcons) return;
-  const m = { x0: marq.x0, y0: marq.y0, x1: x, y1: y };
-  useDrag.setState({ marquee: m });
-  const L = Math.min(m.x0, m.x1);
-  const R = Math.max(m.x0, m.x1);
-  const T = Math.min(m.y0, m.y1);
-  const B = Math.max(m.y0, m.y1);
-  const { layout, grids, pages } = desk();
-  const sel = new Set(marq.base);
+function selectionBounds({ layout, grids, pages }: ReturnType<typeof desk>) {
+  const boxes = [];
   for (const [id, pl] of Object.entries(layout.placements)) {
     const g: GridInfo | undefined = grids[pl.m];
     if (!g || pl.p !== (pages[pl.m] ?? 0)) continue;
@@ -846,14 +983,41 @@ function marqUpdate(x: number, y: number) {
       w = spanOf(pl).w * g.cellW - 8;
       h = spanOf(pl).h * g.cellH - 4;
     }
-    if (cx < R && cx + w > L && cy < B && cy + h > T) sel.add(id);
+    boxes.push({ id, left: cx, top: cy, right: cx + w, bottom: cy + h });
   }
+  return { layout, grids, pages, boxes };
+}
+
+function marqUpdate(x: number, y: number) {
+  if (!marq) return;
+  if (!marq.moved && Math.hypot(x - marq.x0, y - marq.y0) < 4) return;
+  marq.moved = true;
+  const st = desk();
+  if (!st.settings.behavior.showIcons) return;
+  const left = Math.min(marq.x0, x), right = Math.max(marq.x0, x);
+  const top = Math.min(marq.y0, y), bottom = Math.max(marq.y0, y);
+  marqueeBox.left.set(left);
+  marqueeBox.top.set(top);
+  marqueeBox.width.set(right - left);
+  marqueeBox.height.set(bottom - top);
+  if (!useDrag.getState().marquee) useDrag.setState({ marquee: true });
+
+  let bounds = marq.bounds;
+  if (!bounds || bounds.layout !== st.layout || bounds.grids !== st.grids || bounds.pages !== st.pages) {
+    bounds = marq.bounds = selectionBounds(st);
+  }
+  const sel = new Set(marq.base);
+  for (const b of bounds.boxes) {
+    if (b.left < right && b.right > left && b.top < bottom && b.bottom > top) sel.add(b.id);
+  }
+  // 选中项不变时，只让框跟手，避免唤醒所有图标和资源管理器选区同步。
+  if (sel.size === st.selection.size && [...sel].every((id) => st.selection.has(id))) return;
   useDesk.setState({ selection: sel });
 }
 
 function marqFinish() {
   marq = null;
-  useDrag.setState({ marquee: null });
+  if (useDrag.getState().marquee) useDrag.setState({ marquee: false });
 }
 
 export function beginMarquee(e: React.PointerEvent) {
@@ -888,6 +1052,7 @@ export function isDragging() {
 // ---------------------------------------------------------------- moving / resizing fences and headings
 
 type BlockSession = {
+  cells?: ReturnType<typeof dragOccupancy>;
   pointerId: number;
   id: string;
   mode: "move" | "resize" | "resize-x";
@@ -908,9 +1073,10 @@ type BlockSession = {
 
 let bs: BlockSession | null = null;
 
-const setBlock = (b: BlockPreview | null) => {
+const setBlock = (b: BlockPreview) => {
   const cur = useDrag.getState().block;
-  if (JSON.stringify(cur) !== JSON.stringify(b)) useDrag.setState({ block: b });
+  if (cur && cur.id === b.id && cur.mode === b.mode && cur.extraPage === b.extraPage && samePlacement(cur.to, b.to)) return;
+  useDrag.setState({ block: b });
 };
 
 /**
@@ -928,8 +1094,12 @@ export function beginBlockPointer(e: React.PointerEvent, id: string, mode: Block
   if (mode === "move" && !ctrl && !st.selection.has(id)) useDesk.setState({ selection: new Set([id]) });
   const span = spanOf(pl);
   const { x, y } = cellXY(g, pl.c, pl.r);
-  const cornerX = g.left + x + (mode === "move" ? 0 : span.w * g.cellW);
-  const cornerY = g.top + y + (mode === "move" ? 0 : span.h * g.cellH);
+  // 落位中再次抓取时，从当前画面继续，避免跳到弹簧终点。
+  const origin = mode === "move" && (isLarge(st.layout, id) || st.layout.headings[id]?.widget)
+    ? iconEls.get(id)?.closest(".positioned")?.getBoundingClientRect()
+    : undefined;
+  const cornerX = origin?.left ?? g.left + x + (mode === "move" ? 0 : span.w * g.cellW);
+  const cornerY = origin?.top ?? g.top + y + (mode === "move" ? 0 : span.h * g.cellH);
   bs = {
     pointerId: e.pointerId,
     id,
@@ -966,7 +1136,8 @@ function blockMove(e: PointerEvent) {
   bs.x = e.clientX;
   bs.y = e.clientY;
   if (!bs.started) {
-    if (Math.hypot(bs.x - bs.startX, bs.y - bs.startY) < 5) return;
+    const threshold = bs.mode === "move" && isLarge(desk().layout, bs.id) ? 12 : 5;
+    if (Math.hypot(bs.x - bs.startX, bs.y - bs.startY) < threshold) return;
     if (desk().settings.behavior.lockLayout) {
       if (!bs.warned) {
         bs.warned = true;
@@ -975,6 +1146,7 @@ function blockMove(e: PointerEvent) {
       return;
     }
     bs.started = true;
+    abortClosingPanel();
     useDesk.setState({ rename: null });
   }
   blockEvaluate();
@@ -986,21 +1158,29 @@ function blockEvaluate() {
   const { layout, grids, pages } = desk();
   const pl = layout.placements[bs.id];
   if (!pl) return blockEnd(false);
+  bs.cells ??= dragOccupancy([bs.id]);
+  const cells = bs.cells(layout);
   const extraPage = useDrag.getState().block?.extraPage ?? null;
   if (bs.mode === "move") {
+    blockGhost.x.set(bs.x - bs.offX);
+    blockGhost.y.set(bs.y - bs.offY);
     const g = gridAt(grids, bs.x, bs.y);
     if (!g) return;
     blockEdgePaging(g);
     const page = desk().pages[g.monitorId] ?? 0;
-    const to = snapMove(layout, grids, bs.id, g, page, bs.x - bs.offX - g.left, bs.y - bs.offY - g.top);
+    const to = snapMove(layout, grids, bs.id, g, page, bs.x - bs.offX - g.left, bs.y - bs.offY - g.top, cells);
     if (to) setBlock({ id: bs.id, mode: "move", to, extraPage });
     return;
   }
   const g = grids[pl.m];
   if (!g || pl.p !== (pages[pl.m] ?? 0)) return;
-  const size = snapResize(layout, grids, bs.id, bs.x - bs.offX - g.left, bs.y - bs.offY - g.top, bs.mode === "resize-x" ? "x" : "xy");
+  const preview = useDrag.getState().block;
+  const last = spanOf(preview?.to ?? pl);
+  const size = snapResize(layout, grids, bs.id, bs.x - bs.offX - g.left, bs.y - bs.offY - g.top,
+    bs.mode === "resize-x" ? "x" : "xy", cells, last);
+  if (preview && (!size || (size.w === last.w && size.h === last.h))) return;
   if (size) setBlock({ id: bs.id, mode: "resize", to: withSpan(pl, size.w, size.h), extraPage: null });
-  else if (!useDrag.getState().block) setBlock({ id: bs.id, mode: "resize", to: pl, extraPage: null });
+  else setBlock({ id: bs.id, mode: "resize", to: pl, extraPage: null });
 }
 
 /** Holding a moved block at a monitor's left / right edge turns the page (one empty page more). */
@@ -1052,6 +1232,11 @@ function blockUp(e: PointerEvent) {
     if (!ctrl && onClick && !jiggling() && !takeLongPress(e.pointerId)) onClick();
     return;
   }
+  if (bs.x !== e.clientX || bs.y !== e.clientY) {
+    bs.x = e.clientX;
+    bs.y = e.clientY;
+    blockEvaluate();
+  }
   blockEnd(true);
 }
 
@@ -1060,6 +1245,9 @@ function blockEnd(apply: boolean) {
   blockDetach();
   bs = null;
   const preview = useDrag.getState().block;
+  if (preview?.mode === "move" && (isLarge(desk().layout, preview.id) || desk().layout.headings[preview.id]?.widget)) {
+    flyFrom.set(preview.id, { x: blockGhost.x.get(), y: blockGhost.y.get(), at: Date.now() });
+  }
   useDrag.setState({ block: null });
   if (!apply || !sess || !preview || preview.id !== sess.id) return;
   const { layout, grids } = desk();

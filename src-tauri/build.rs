@@ -1,6 +1,11 @@
 // Every app command gets an `allow-<command>` permission; capabilities/<window>.json grants each
 // window only the ones its view calls (src/capabilities.test.ts keeps that in sync with src/).
 const COMMANDS: &[&str] = &[
+    "media_session",
+    "music_spectrum",
+    "wallpaper_samples",
+    "system_metrics",
+    "scene_windows",
     "get_environment",
     "list_desktop_items",
     "get_windows_layout",
@@ -60,7 +65,7 @@ const COMMANDS: &[&str] = &[
     "open_settings_window",
     "show_search",
     "take_search_initial",
-    "take_launch_new_group",
+    "run_launch_action",
     "hide_search",
     "reveal_search",
     "raise_desktop",

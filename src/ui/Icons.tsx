@@ -3,6 +3,7 @@ import {
   ArrowUpDown,
   Brush,
   Check,
+  ChevronLeft,
   ChevronRight,
   Ellipsis,
   ExternalLink,
@@ -11,15 +12,18 @@ import {
   FolderPlus,
   LayoutGrid,
   Lock,
+  Maximize2,
   Monitor,
   Palette,
   PencilLine,
   Plus,
   RefreshCw,
+  Search,
   Settings,
   SlidersHorizontal,
   Trash2,
   Ungroup,
+  X,
   type LucideIcon,
 } from "lucide-react";
 
@@ -39,12 +43,16 @@ const MAP: Record<string, LucideIcon> = {
   sort: ArrowUpDown,
   grid: LayoutGrid,
   lock: Lock,
+  maximize: Maximize2,
   refresh: RefreshCw,
   brush: Brush,
   monitor: Monitor,
   settings: Settings,
   check: Check,
   chevron: ChevronRight,
+  chevronLeft: ChevronLeft,
+  search: Search,
+  close: X,
 };
 
 export function Icon({ name, size = 16 }: { name?: string; size?: number }) {

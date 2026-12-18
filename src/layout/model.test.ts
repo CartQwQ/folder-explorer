@@ -663,6 +663,19 @@ describe("normalizing the new layout fields", () => {
 });
 
 describe("spans", () => {
+  it("只剩对角的 2×2 空位时优先留在本页，空位被占后再翻页", () => {
+    const occ = new Map<string, string>();
+    for (let c = 0; c < g.cols; c++) {
+      for (let r = 0; r < g.rows; r++) {
+        if (c < g.cols - 2 || r < g.rows - 2) occ.set(placementKey(at(c, r)), "occupied");
+      }
+    }
+    const want = at(0, 0, 2, 2);
+    expect(nearestFree(occ, grids, want)).toEqual(at(g.cols - 2, g.rows - 2, 2, 2));
+    occ.set(placementKey(at(g.cols - 1, g.rows - 1)), "occupied");
+    expect(nearestFree(occ, grids, want)).toEqual({ ...want, p: 1 });
+  });
+
   it("cover all their cells in the occupancy and free-cell search", () => {
     const l = withFence(at(0, 0, 3, 2));
     l.placements = { [FENCE]: at(0, 0, 3, 2) };

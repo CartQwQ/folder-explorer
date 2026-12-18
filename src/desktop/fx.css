@@ -41,6 +41,10 @@
   opacity: 1;
 }
 
+:root:is([data-hover="grow"], [data-hover="magnify"]) .tile .tile-icon {
+  transform-origin: 50% calc(100% + 4px);
+}
+
 :root[data-hover="grow"] .tile:hover .tile-icon {
   scale: 1.08;
 }

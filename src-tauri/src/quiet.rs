@@ -28,7 +28,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
-    IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 
 use crate::{desktop_window, env, util, wallpaper, windows_mgr};
@@ -188,7 +189,7 @@ fn classify(h: HWND) -> Front {
             return Front::Ignore;
         }
         let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
-        if overlay_style(ex) || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || cloaked(h) {
+        if overlay_style(ex) || is_capture_overlay(&class, ex) || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || cloaked(h) {
             return Front::Ignore;
         }
         Front::App
@@ -199,6 +200,25 @@ fn classify(h: HWND) -> Front {
 /// frames, GPU / chat overlays or a remote-control border cover the monitor but are never a game.
 fn overlay_style(ex: u32) -> bool {
     ex & (WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0) != 0
+}
+
+/// Fullscreen screenshot/snipping overlays (Windows Snipping Tool, QQ/WeChat capture, Snipaste,
+/// PixPin, ShareX, etc.) sit topmost with layered/redirectionless or capture-specific window classes.
+/// Ignoring them keeps open folder panels steady while capturing the desktop.
+fn is_capture_overlay(class: &str, ex: u32) -> bool {
+    if ex & WS_EX_TOPMOST.0 == 0 {
+        return false;
+    }
+    if ex & (WS_EX_LAYERED.0 | WS_EX_NOREDIRECTIONBITMAP.0) != 0 {
+        return true;
+    }
+    let lower = class.to_ascii_lowercase();
+    lower.contains("snip")
+        || lower.contains("capture")
+        || lower.contains("screenshot")
+        || lower.contains("screenclip")
+        || lower.contains("snapshot")
+        || lower == "txguifoundation"
 }
 
 fn monitor_of(h: HWND) -> Option<(String, RECT)> {
@@ -328,6 +348,9 @@ fn publish(mut st: MutexGuard<'_, State>) {
     drop(st);
     let was_game = GAME.swap(quiet.game, Ordering::SeqCst);
     let was_all = ALL_COVERED.swap(all, Ordering::SeqCst);
+    if (quiet.game && !was_game) || (all && !was_all) {
+        crate::icons::trim_for_quiet();
+    }
     if changed {
         crate::diag!("quiet game={} battery={} covered={:?} all={all}", quiet.game, quiet.battery, quiet.covered);
         if let Some(app) = util::app() {

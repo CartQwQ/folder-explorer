@@ -80,7 +80,7 @@ export type FolderLook = {
   radius?: number; // 0..0.5 of the tile size
   preview?: 2 | 3;
   icon?: string; // custom image (media path) instead of the mini-icon preview
-  panelStyle?: "ios" | "android";
+  panelStyle?: FolderStyle;
   panelOpacity?: number; // open folder background 0..1
   borderWidth?: number; // px 0..4
   borderColor?: string;
@@ -88,6 +88,8 @@ export type FolderLook = {
   gradient?: boolean;
   glow?: number; // 0..1
   openStyle?: OpenStyle;
+  /** ColorOS HighLightGrid: enlarge the first icon to span 2×2 cells inside a large folder (when grid ≥ 6 cells) */
+  highlightFirst?: boolean;
 };
 
 /** Where a group's content comes from. */
@@ -120,6 +122,7 @@ export type SmartRule = { all: boolean; conditions: SmartCondition[] };
 export type GroupLock = { method: "pin" | "hello"; hash: string | null; salt: string | null };
 
 export type VirtualFolder = {
+  scene?: SceneApp[];
   id: string;
   name: string;
   color: string | null;
@@ -140,7 +143,21 @@ export type VirtualFolder = {
 };
 
 /** A text heading or divider line on the desktop grid (id "h:<uuid>"). */
-export type Heading = { id: string; text: string; style: "title" | "divider"; align: "left" | "center"; underline?: boolean };
+export type SceneApp = { path: string; bounds: { x: number; y: number; w: number; h: number; max: boolean } | null };
+export const widgetKinds = ["clock", "calendar", "music", "cover", "lyrics", "system", "note", "todo"] as const;
+export type WidgetKind = (typeof widgetKinds)[number];
+export const musicKinds = ["music", "cover", "lyrics"] as const;
+export type MusicKind = (typeof musicKinds)[number];
+export const musicStyles = ["sea", "orbit", "mist", "classic"] as const;
+export type MusicStyle = (typeof musicStyles)[number];
+export type WidgetData = {
+  musicStyles?: Partial<Record<MusicKind, MusicStyle>>;
+  stack: WidgetKind[];
+  index: number;
+  note: string;
+  tasks: { text: string; done: boolean }[];
+};
+export type Heading = { id: string; text: string; style: "title" | "divider"; align: "left" | "center"; underline?: boolean; widget?: WidgetData };
 
 export type Remembered = {
   at: number;
@@ -169,7 +186,8 @@ export type Layout = {
 // ---------- Settings ----------
 
 export type ThemeMode = "system" | "light" | "dark";
-export type FolderStyle = "ios" | "android";
+export const folderStyles = ["ios", "android", "liquid"] as const;
+export type FolderStyle = typeof folderStyles[number];
 export type WallpaperSource = "windows" | "image" | "color" | "gradient";
 export type IconShape = "none" | "circle" | "squircle" | "square" | "teardrop";
 export type OpenStyle = "zoom" | "spring" | "flip" | "blur" | "fade";

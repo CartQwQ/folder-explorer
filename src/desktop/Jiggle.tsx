@@ -13,7 +13,7 @@ import { spring } from "../settings";
 import { deleteIds } from "./actions";
 import { isDragging } from "./dnd";
 import { playSound } from "./sounds";
-import { reducedMotion, toast, useAnimation, useDesk } from "./store";
+import { isPanelOpen, reducedMotion, toast, useAnimation, useDesk } from "./store";
 
 export const useJiggle = create<{ on: boolean }>(() => ({ on: false }));
 
@@ -58,7 +58,7 @@ function watch(): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
     const st = useDesk.getState();
-    if (st.panel || st.dialog || st.rename || isDragging()) return;
+    if (isPanelOpen(st.panel) || st.dialog || st.rename || isDragging()) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     exitJiggle();
@@ -66,7 +66,7 @@ function watch(): () => void {
   const onDown = (e: PointerEvent) => {
     if (e.button !== 0) return;
     const st = useDesk.getState();
-    if (st.panel || st.dialog || (e.target as Element | null)?.closest?.(KEEP)) return;
+    if (isPanelOpen(st.panel) || st.dialog || (e.target as Element | null)?.closest?.(KEEP)) return;
     exitJiggle();
   };
   window.addEventListener("keydown", onKey, true);

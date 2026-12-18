@@ -20,6 +20,7 @@
     "allow-load-state",
     "allow-quit-app",
     "allow-restore-backup",
-    "allow-save-settings"
+    "allow-save-settings",
+    "allow-show-search"
   ]
 }

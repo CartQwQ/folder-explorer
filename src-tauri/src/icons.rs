@@ -147,7 +147,11 @@ impl Lru {
         self.bytes += data.len();
         self.order.insert(self.tick, key.clone());
         self.map.insert(key, (data, self.tick));
-        while self.bytes > CACHE_BYTES {
+        self.trim(CACHE_BYTES);
+    }
+
+    fn trim(&mut self, budget: usize) {
+        while self.bytes > budget {
             let Some((_, k)) = self.order.pop_first() else { break };
             if let Some((d, _)) = self.map.remove(&k) {
                 self.bytes -= d.len();
@@ -159,6 +163,16 @@ impl Lru {
 fn cache() -> &'static Mutex<Lru> {
     static C: OnceLock<Mutex<Lru>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(Lru::default()))
+}
+
+fn cache_budget() -> usize {
+    if crate::quiet::game_quiet() { 0 } else if crate::quiet::all_covered() { CACHE_BYTES / 6 } else { CACHE_BYTES }
+}
+
+pub fn trim_for_quiet() {
+    if let Ok(mut c) = cache().lock() {
+        c.trim(cache_budget());
+    }
 }
 
 /// A shell image to render as PNG, cached under `key`.
@@ -197,6 +211,7 @@ impl Render {
                 let png: Png = Arc::new(png);
                 if let Ok(mut c) = cache().lock() {
                     c.put(key, png.clone());
+                    c.trim(cache_budget());
                 }
                 png
             }))
@@ -430,7 +445,9 @@ const TEXT_EXTS: &[&str] = &[
     "env", "properties", "gitignore", "editorconfig", "html", "htm", "css", "scss", "less", "js", "mjs", "cjs", "jsx",
     "ts", "tsx", "vue", "svelte", "rs", "py", "rb", "php", "java", "kt", "kts", "go", "c", "h", "cpp", "cc", "hpp",
     "cs", "fs", "swift", "lua", "sh", "bash", "zsh", "bat", "cmd", "ps1", "psm1", "sql", "r", "dart", "scala", "pl",
-    "gradle", "srt", "vtt", "nfo", "reg",
+    "gradle", "srt", "vtt", "nfo", "reg", "aff", "osu", "osb", "lrc", "ass", "ssa", "bms", "bme", "bml", "sus",
+    "chart", "sm", "ssc", "ma2", "maidata", "jsonl", "ndjson", "cue", "m3u", "m3u8", "pls", "ics", "diff", "patch",
+    "tex", "bib", "ipynb", "graphql", "proto", "rsx", "wgsl", "glsl", "hlsl", "shader", "ini2", "ahk", "vuex",
 ];
 
 /// Content type of a previewed file by its extension. Markup and scripts go out as plain text so they
@@ -738,6 +755,13 @@ mod tests {
     }
 
     #[test]
+    fn chart_and_lyric_previews_are_only_text() {
+        for ext in ["aff", "osu", "lrc", "ass", "bms", "sus", "chart", "vtt", "jsonl"] {
+            assert_eq!(preview_mime(&format!("song.{ext}")), "text/plain; charset=utf-8");
+        }
+    }
+
+    #[test]
     fn lru_evicts_oldest() {
         let mut c = Lru::default();
         let big = || Arc::new(vec![0u8; CACHE_BYTES / 5]);
@@ -749,5 +773,10 @@ mod tests {
         assert!(c.get("k0").is_some());
         assert!(c.get("k1").is_none());
         assert!(c.bytes <= CACHE_BYTES);
+        c.trim(CACHE_BYTES / 5);
+        assert_eq!(c.map.len(), 1);
+        assert!(c.get("k0").is_some());
+        c.trim(0);
+        assert!(c.order.is_empty() && c.map.is_empty() && c.bytes == 0);
     }
 }

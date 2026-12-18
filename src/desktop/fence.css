@@ -363,18 +363,7 @@
   outline: 2px solid transparent;
   outline-offset: 1px;
   will-change: transform;
-  transition: outline-color 140ms ease, box-shadow 160ms ease;
-}
-
-/* ColorOS SmoothRoundDrawable subtle inner top specular highlight */
-.large-card::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  pointer-events: none;
-  z-index: 1;
+  transition: outline-color 140ms ease, box-shadow 160ms ease, background-color 450ms ease;
 }
 
 .large-card-inner {
@@ -405,26 +394,54 @@
 }
 
 .large-grid {
-  display: grid;
-  align-content: center;
-  justify-content: center;
+  position: absolute;
+  inset: 0;
+  --slot-motion: translate var(--slot-time) cubic-bezier(0.2, 0, 0.15, 1);
+}
+
+.large-folder[data-resizing] .large-grid {
+  pointer-events: none;
 }
 
 .large-slot {
+  position: absolute;
   display: grid;
   place-items: center;
   border-radius: 12px;
   cursor: pointer;
-  will-change: transform;
-  transition: background 140ms ease, filter 200ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.large-slot:hover {
-  background: rgba(255, 255, 255, 0.14);
+  transition: var(--slot-motion), background 140ms ease, filter 200ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .large-slot:active {
   filter: brightness(0.84);
+}
+
+/* Unify theme hover presets (`glow` / `lift` / `magnify` / `tilt`) with desktop large-folder cards & icons */
+:root[data-hover="glow"] .large-slot:hover .large-slot-icon {
+  filter: drop-shadow(0 0 10px var(--accent));
+}
+
+:root[data-hover="glow"] .large-card:hover {
+  box-shadow:
+    0 0 22px color-mix(in srgb, var(--accent) 42%, transparent),
+    0 12px 32px rgba(0, 0, 0, 0.24);
+}
+
+:root[data-hover="lift"] .large-card:hover {
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.26);
+}
+
+.large-gap {
+  pointer-events: none;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px dashed rgba(255, 255, 255, 0.28);
+  cursor: default;
+}
+
+.block-outline[data-large="true"] {
+  border: 1.5px solid rgba(255, 255, 255, 0.42);
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 
 .large-slot-icon {
@@ -445,17 +462,19 @@
 }
 
 .large-more {
+  position: absolute;
   display: grid;
   place-items: center;
-  padding: 12%;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.12);
+  border: none;
+  border-radius: 26%;
+  background: transparent;
   cursor: pointer;
-  transition: background 120ms ease;
+  transition: var(--slot-motion), background 120ms ease;
 }
 
-.large-more:hover {
-  background: rgba(255, 255, 255, 0.22);
+:root[data-plate] .large-more {
+  background: var(--plate-bg);
+  border-radius: var(--plate-radius);
 }
 
 .large-more-grid {
@@ -498,16 +517,151 @@
   cursor: pointer;
 }
 
-.large-resize {
-  border-bottom-right-radius: 6px;
+/* Subtle +N remaining count badge on overflow 2×2 mini-grid */
+.large-more-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  min-width: 17px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(18, 22, 30, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 13px;
+  text-align: center;
+  letter-spacing: -0.02em;
+  pointer-events: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 
-.large-folder:hover .large-resize,
-.large-folder[data-selected="true"] .large-resize {
-  opacity: 0.9;
+/* Hover quick-expand button in top-right corner of large folders */
+.large-expand-btn {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  z-index: 4;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(20, 24, 32, 0.42);
+  color: rgba(255, 255, 255, 0.88);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.88);
+  transition: opacity 150ms ease, transform 150ms ease, background-color 140ms ease;
+  backdrop-filter: blur(8px);
+}
+
+.large-folder:hover .large-expand-btn,
+.large-folder[data-selected="true"] .large-expand-btn,
+.large-expand-btn:focus-visible {
+  opacity: 0.86;
+  transform: scale(1);
+}
+
+.large-expand-btn:hover {
+  opacity: 1 !important;
+  background: rgba(20, 24, 32, 0.64);
+}
+
+.large-resize-arc {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 32px;
+  height: 32px;
+  z-index: 4;
+  color: rgba(255, 255, 255, 0.72);
+  cursor: nwse-resize;
+  opacity: 0;
+  transition: opacity 160ms ease, color 140ms ease, transform 160ms ease;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.45));
+}
+
+.large-folder:hover .large-resize-arc,
+.large-folder[data-selected="true"] .large-resize-arc {
+  opacity: 0.78;
+}
+
+.large-resize-arc:hover {
+  opacity: 1 !important;
+  color: #ffffff;
+  transform: scale(1.06);
+}
+
+.large-footer {
+  position: relative;
+  width: 100%;
+  min-height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.large-label + .large-pager {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.large-pager {
+  margin-top: 4px;
+  height: 18px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: rgba(18, 22, 30, 0.34);
+  backdrop-filter: blur(8px);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  animation: large-pager-in 120ms ease-out both;
+}
+
+@keyframes large-pager-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.large-pager-dot {
+  flex-shrink: 0;
+  width: 5px;
+  height: 5px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.42);
+  cursor: pointer;
+  transition: width 180ms cubic-bezier(0.1, 0, 0.1, 1), background 160ms ease;
+}
+
+.large-pager-dot:hover {
+  background: rgba(255, 255, 255, 0.78);
+}
+
+.large-pager-dot[data-active="true"] {
+  width: 14px;
+  background: #ffffff;
 }
 
 .large-label {
+  position: relative;
   width: 100%;
   margin-top: 4px;
   padding: 0 6px;
@@ -518,23 +672,12 @@
   color: #fff;
   text-align: center;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.78), 0 0 6px rgba(0, 0, 0, 0.45);
-  cursor: pointer;
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.92),
+    0 1px 6px rgba(0, 0, 0, 0.72),
+    0 0 12px rgba(0, 0, 0, 0.45);
 }
 
-.large-rename {
-  width: calc(100% - 12px);
-  margin-top: 3px;
-  height: 22px;
-  padding: 0 6px;
-  border: 1px solid var(--accent);
-  border-radius: 6px;
-  background: rgba(20, 20, 24, 0.92);
-  color: #fff;
-  font: inherit;
-  font-size: 12px;
-  text-align: center;
-  outline: none;
+.large-label .folder-name-field {
+  inset: -3px 4px;
 }

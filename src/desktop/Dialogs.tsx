@@ -6,8 +6,11 @@ import { locale, t } from "../i18n";
 import { primaryGrid } from "../layout/grid";
 import { isFolderId, renameFolder, setCustom, setFolderColor, setFolderLook, updateFolder } from "../layout/model";
 import { fold } from "../layout/smart";
-import { FOLDER_COLORS, spring } from "../settings";
+import { FOLDER_COLORS, spring, tween } from "../settings";
+import { ChoiceTrack } from "../ui/ChoiceTrack";
+import { WidgetPopover } from "./WidgetPopover";
 import type { FolderLook, OpenStyle, StartApp } from "../types";
+import { folderStyles } from "../types";
 import { DIALOG_BODY, DIALOG_TITLE, useDialogFocus } from "../ui/dialog";
 import { askDeleteFolderDeep, deleteFolderDeep, deleteIds } from "./actions";
 import { GroupOptions, UnlockDialog } from "./GroupDialogs";
@@ -44,8 +47,9 @@ export function Dialogs() {
 
   return (
     <AnimatePresence>
-      {dialog && dialog.kind !== "quicklook" && (
-        <motion.div key="dlg" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
+      {dialog?.kind === "widget" && <WidgetPopover key={dialog.id} id={dialog.id} />}
+      {dialog && dialog.kind !== "widget" && dialog.kind !== "quicklook" && (
+        <motion.div key="dlg" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={tween(settings, 0.15)}>
           <div
             className="dialog-backdrop"
             onPointerDown={(e) => {
@@ -244,6 +248,7 @@ function AddApp({ placement, onClose }: { placement: import("../types").Placemen
     <>
       <h2 id={DIALOG_TITLE}>{t.addAppTitle}</h2>
       <div className="tabs">
+        <ChoiceTrack value={tab} />
         <button className="tab" data-active={tab === "apps"} aria-pressed={tab === "apps"} onClick={() => setTab("apps")}>
           {t.appsTab}
         </button>
@@ -251,7 +256,7 @@ function AddApp({ placement, onClose }: { placement: import("../types").Placemen
           {t.webTab}
         </button>
       </div>
-      <div className="body" style={{ minHeight: 320 }}>
+      <div className="body tab-page" key={tab} style={{ minHeight: 320 }}>
         {tab === "apps" ? (
           <>
             <input className="input" placeholder={t.searchApps} aria-label={t.searchApps} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
@@ -449,10 +454,11 @@ function FolderCustomize({ id, focus, guard, onClose }: { id: string; focus?: "r
         </LookRow>
         <LookRow label={t.cornerRadius} overridden={look.radius !== undefined} onReset={() => reset("radius")}>
           <input type="range" min={0} max={0.5} step={0.01} value={eff.radius} onChange={(e) => patch({ radius: Number(e.target.value) })} />
-          <span className="look-val">{pct(eff.radius * 2)}</span>
+          <span className="look-val">{pct(eff.radius)}</span>
         </LookRow>
-        <LookRow label={t.previewGrid} overridden={look.preview !== undefined} onReset={() => reset("preview")}>
+        <LookRow label={t.previewGrid} hint={look.preview !== undefined ? t.groupOverride : t.cm.presetDefault} overridden={look.preview !== undefined} onReset={() => reset("preview")}>
           <div className="mini-seg">
+            <ChoiceTrack value={look.preview ?? settings.folders.preview} />
             {([2, 3] as const).map((n) => (
               <button
                 key={n}
@@ -472,16 +478,17 @@ function FolderCustomize({ id, focus, guard, onClose }: { id: string; focus?: "r
         </LookRow>
 
         <div className="look-section">{t.openSection}</div>
-        <LookRow label={t.panelStyleLabel} overridden={look.panelStyle !== undefined} onReset={() => reset("panelStyle")}>
+        <LookRow label={t.panelStyleLabel} hint={look.panelStyle !== undefined ? t.groupOverride : t.cm.presetDefault} overridden={look.panelStyle !== undefined} onReset={() => reset("panelStyle")}>
           <div className="mini-seg">
-            {(["ios", "android"] as const).map((st) => (
+            <ChoiceTrack value={look.panelStyle ?? settings.folders.style} />
+            {folderStyles.map((st) => (
               <button
                 key={st}
                 data-active={(look.panelStyle ?? settings.folders.style) === st}
                 aria-pressed={(look.panelStyle ?? settings.folders.style) === st}
                 onClick={() => patch({ panelStyle: st })}
               >
-                {st === "ios" ? t.styleIos : t.styleAndroid}
+                {st === "ios" ? t.styleIos : st === "liquid" ? t.styleLiquid : t.styleAndroid}
               </button>
             ))}
           </div>
@@ -499,6 +506,15 @@ function FolderCustomize({ id, focus, guard, onClose }: { id: string; focus?: "r
               </option>
             ))}
           </select>
+        </LookRow>
+        <LookRow label={t.cm.highlightFirst} overridden={look.highlightFirst !== undefined} onReset={() => reset("highlightFirst")}>
+          <label className="dlg-check">
+            <input
+              type="checkbox"
+              checked={!!look.highlightFirst}
+              onChange={(e) => patch({ highlightFirst: e.target.checked })}
+            />
+          </label>
         </LookRow>
         <LookRow label={t.panelOpacityLabel} overridden={look.panelOpacity !== undefined} onReset={() => reset("panelOpacity")}>
           <input type="range" min={0} max={1} step={0.01} value={eff.panelOpacity} onChange={(e) => patch({ panelOpacity: Number(e.target.value) })} />

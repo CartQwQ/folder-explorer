@@ -1,5 +1,7 @@
 import type { CSSProperties } from "react";
 import { t } from "./i18n";
+import { folderStyles } from "./types";
+import { applyMotion } from "./ui/motion";
 import type { FolderLook, IconShape, Settings, WallpaperSpec } from "./types";
 import { drawsWallpaper } from "./visual";
 
@@ -239,7 +241,7 @@ export function normalizeSettings(raw: unknown): Settings {
       autoArrange: bool(g.autoArrange, d.grid.autoArrange),
     },
     folders: {
-      style: oneOf(f.style, ["ios", "android"] as const, d.folders.style),
+      style: oneOf(f.style, folderStyles, d.folders.style),
       preview: oneOf(f.preview, [2, 3] as const, d.folders.preview),
       radius: clamp(f.radius, 0, 0.5, d.folders.radius),
       panelColumns: Math.round(clamp(f.panelColumns, 3, 8, d.folders.panelColumns)),
@@ -373,15 +375,16 @@ export function groupBoxParts(box: GroupBox, o: { tint: string; dark: boolean })
  * Fill, border and shadows of a group tile (desktop FolderGlyph and the settings preview).
  * At 0 % opacity the default fill, edge and shadow vanish; explicit group-box effects stay.
  */
-export function groupTileStyle(o: { color: string | null; opacity: number; box: GroupBox; dark: boolean }) {
+export function groupTileStyle(o: { color: string | null; opacity: number; box: GroupBox; dark: boolean; tint?: boolean }) {
   const f = (n: number) => +n.toFixed(3);
   const op = o.opacity;
   const visible = op > 0.005;
   const edge = Math.min(1, op / 0.25);
   const p = groupBoxParts(o.box, { tint: o.color ?? "var(--accent)", dark: o.dark });
-  const base = o.color ? rgba(o.color, Math.min(1, op * 1.5)) : `rgba(255, 255, 255, ${op})`;
+  const base = o.color ? rgba(o.color, Math.min(1, op * 1.5))
+    : o.tint ? `color-mix(in srgb, var(--local-tint, white) ${f(op * 100)}%, transparent)`
+    : `rgba(255, 255, 255, ${f(op)})`;
   const shadows = [
-    visible ? `inset 0 1px 0 rgba(255, 255, 255, ${f(0.25 * edge)})` : null,
     p.drop ?? (visible ? `0 3px 10px rgba(0, 0, 0, ${f(0.22 * edge)})` : null),
     p.glow,
   ].filter(Boolean);
@@ -389,7 +392,7 @@ export function groupTileStyle(o: { color: string | null; opacity: number; box: 
     borderPx: p.border ? o.box.borderWidth : 1,
     style: {
       background: p.gradient ? `${p.gradient}, ${base}` : base,
-      border: p.border ?? `1px solid rgba(255, 255, 255, ${f(0.22 * edge)})`,
+      border: p.border ?? "1px solid transparent",
       boxShadow: shadows.length ? shadows.join(", ") : "none",
     } satisfies CSSProperties,
   };
@@ -421,6 +424,7 @@ export function effectiveAccent(s: Settings) {
 
 /** Push theme-related CSS variables onto :root. */
 export function applyTheme(s: Settings) {
+  applyMotion(s);
   const root = document.documentElement;
   const theme = resolveTheme(s.theme);
   root.dataset.theme = theme;

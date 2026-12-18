@@ -17,14 +17,19 @@ import {
   isBlock,
   isFence,
   isLarge,
+  largeCardRadius,
   largeFolderGeometry,
+  largeSlotCenter,
+  planLargePage,
+  supportsHighlightFirst,
+  largeOf,
   setCollapsed,
   slotAt,
   snapMove,
   snapResize,
 } from "./blocks";
 import { coveredKeys, type GridInfo, type GridMap } from "./grid";
-import { emptyLayout, moveToCell, normalizeLayout, occupancy, setLargeFolder, updateFolder } from "./model";
+import { dragOccupancy, emptyLayout, moveToCell, normalizeLayout, occupancy, setLargeFolder, sortFolderChildren, updateFolder } from "./model";
 
 const g: GridInfo = {
   monitorId: "M",
@@ -188,6 +193,16 @@ describe("creating fences and headings", () => {
 });
 
 describe("moving and resizing blocks", () => {
+  it("拖动途中桌面布局变化后，预览会避开新增的占格并释放旧位置", () => {
+    const l = withFence();
+    const cells = dragOccupancy(["v:f"]);
+    expect(snapResize(l, grids, "v:f", 600, 300, "xy", cells(l))).toEqual({ w: 4, h: 2 });
+    const changed = moveToCell(l, grids, ["x"], "x", { m: "M", p: 0, c: 5, r: 1 });
+    expect(snapResize(changed, grids, "v:f", 600, 300, "xy", cells(changed))).toBeNull();
+    expect(snapMove(changed, grids, "v:f", g, 0, 0, 0, cells(changed))).toMatchObject({ c: 0, r: 0 });
+    expect(snapMove(changed, grids, "v:f", g, 0, 200, 100, cells(changed))).toEqual(l.placements["v:f"]);
+  });
+
   it("snaps the held corner to the nearest cell and keeps the block on the grid", () => {
     const l = withFence();
     expect(snapMove(l, grids, "v:f", g, 0, 640, 260)).toEqual({ m: "M", p: 0, c: 6, r: 3, w: 3, h: 2 });
@@ -218,6 +233,37 @@ describe("moving and resizing blocks", () => {
 });
 
 describe("phone-style large folders", () => {
+  it("centers the large grid in its target bounds and packs around a featured icon", () => {
+    const grid = (w: number, h: number) => largeFolderGeometry(g, { m: "M", p: 0, c: 0, r: 0, w, h }, 3, true);
+    for (const [w, h] of [[2, 1], [1, 2], [2, 2], [2, 3], [3, 2], [3, 3], [4, 3]]) {
+      const geo = grid(w, h);
+      const cells = Array.from({ length: w * h }, (_, i) => largeSlotCenter(geo, i, false));
+      expect(cells[0].x + cells.at(-1)!.x).toBeCloseTo(geo.cardW);
+      expect(cells[0].y + cells.at(-1)!.y).toBeCloseTo(geo.cardH);
+      if (!supportsHighlightFirst(w, h)) continue;
+      expect(largeSlotCenter(geo, 0, true)).toEqual({
+        x: (cells[0].x + cells[w + 1].x) / 2,
+        y: (cells[0].y + cells[w + 1].y) / 2,
+      });
+      const free = cells.filter((_, i) => i % w >= 2 || i >= 2 * w);
+      free.forEach((cell, i) => expect(largeSlotCenter(geo, i + 1, true)).toEqual(cell));
+    }
+  });
+
+  it("keeps the current resize preview through small reversals at a cell boundary", () => {
+    const l = emptyLayout();
+    l.folders["v:a"] = { id: "v:a", name: "A", children: [], color: null, display: "large" };
+    l.placements["v:a"] = { m: "M", p: 0, c: 0, r: 0, w: 3, h: 3 };
+    const preview = (x: number, y: number, w: number, h: number) =>
+      snapResize(l, grids, "v:a", x, y, "xy", undefined, { w, h });
+    expect(preview(249, 249, 3, 3)).toEqual({ w: 3, h: 3 });
+    expect(preview(240, 249, 3, 3)).toEqual({ w: 2, h: 3 });
+    expect(preview(251, 240, 2, 3)).toEqual({ w: 2, h: 2 });
+    expect(preview(260, 260, 2, 2)).toEqual({ w: 3, h: 3 });
+    expect(preview(99, 101, 2, 1)).toEqual({ w: 2, h: 1 });
+    expect(preview(80, 125, 2, 1)).toEqual({ w: 1, h: 2 });
+  });
+
   it("switches between 1×1, 2×2, 3×3 large folders and survives normalizing", () => {
     const l = emptyLayout();
     l.folders["v:ai"] = { id: "v:ai", name: "AI", color: null, children: ["a", "b", "c", "d", "e"] };
@@ -227,6 +273,8 @@ describe("phone-style large folders", () => {
     expect(isLarge(l3, "v:ai")).toBe(true);
     expect(isBlock(l3, "v:ai")).toBe(true);
     expect(isFence(l3, "v:ai")).toBe(false);
+    expect(largeOf(l3, "a")).toBe("v:ai");
+    expect(largeOf(l3, "missing")).toBeNull();
     expect(l3.placements["v:ai"]).toEqual({ m: "M", p: 0, c: 2, r: 1, w: 3, h: 3 });
 
     const persisted = normalizeLayout(JSON.parse(JSON.stringify(l3)));
@@ -241,6 +289,19 @@ describe("phone-style large folders", () => {
     expect(small.placements["v:ai"]).toEqual({ m: "M", p: 0, c: 2, r: 1 });
   });
 
+  it("changes preview density without resizing a desktop group or its occupied cells", () => {
+    const pl = { m: "M", p: 0, c: 2, r: 1, w: 3, h: 3 };
+    const dense = largeFolderGeometry(g, pl, 3, true);
+    const roomy = largeFolderGeometry(g, pl, 2, true);
+    expect(roomy).toMatchObject({ cols: 2, rows: 2, cardW: dense.cardW, cardH: dense.cardH });
+    expect(roomy.iconSize).toBeGreaterThan(dense.iconSize);
+    expect(planLargePage(roomy.cols, roomy.rows, 11, 0, false).directCount).toBe(3);
+  });
+
+  it("uses the full shape slider on wide desktop cards", () => {
+    expect([0, 0.21, 0.3, 0.5].map((r) => largeCardRadius(220, 240, r))).toEqual([0, 46, 66, 110]);
+  });
+
   it("shifts inward near edges and computes clean slot grids", () => {
     const l = emptyLayout();
     l.folders["v:ai"] = { id: "v:ai", name: "AI", color: null, children: ["a", "b"] };
@@ -249,7 +310,7 @@ describe("phone-style large folders", () => {
     const l3 = setLargeFolder(l, grids, "v:ai", 3, 3);
     expect(l3.placements["v:ai"]).toEqual({ m: "M", p: 0, c: 7, r: 3, w: 3, h: 3 });
 
-    const geo3 = largeFolderGeometry(g, l3.placements["v:ai"], 2, true);
+    const geo3 = largeFolderGeometry(g, l3.placements["v:ai"], 3, true);
     expect(geo3.cols).toBe(3);
     expect(geo3.rows).toBe(3);
     expect(geo3.iconSize).toBeGreaterThanOrEqual(32);
@@ -258,7 +319,76 @@ describe("phone-style large folders", () => {
     expect(geo2.cols).toBe(2);
     expect(geo2.rows).toBe(2);
 
-    // large folders keep at least a 2×2 span when dragged smaller via resize handle
-    expect(snapResize(l3, grids, "v:ai", 700 + 80, 300 + 80)).toEqual({ w: 2, h: 2 });
+    // large folders allow multi-shape spans (2×1, 1×2, 3×2, 2×3, 3×4) while refusing 1×1
+    const snapped = snapResize(l3, grids, "v:ai", 700 + 80, 300 + 80);
+    expect(snapped && snapped.w * snapped.h).toBeGreaterThanOrEqual(2);
+
+    const geoStrip = largeFolderGeometry(g, { m: "M", p: 0, c: 0, r: 0, w: 2, h: 1 }, 2, true);
+    expect(geoStrip.cols).toBe(2);
+    expect(geoStrip.rows).toBe(1);
+    expect(geoStrip.iconSize).toBeGreaterThanOrEqual(24);
+  });
+
+  it("plans in-card pagination and 2×2 first-icon highlight grids accurately", () => {
+    expect(supportsHighlightFirst(2, 1)).toBe(false);
+    expect(supportsHighlightFirst(2, 2)).toBe(false);
+    expect(supportsHighlightFirst(3, 2)).toBe(true);
+    expect(supportsHighlightFirst(3, 3)).toBe(true);
+
+    // Standard 3×3 with 15 items: page 0 shows 8 direct + 2×2 overflow; page 1 shows remaining 7
+    const p0 = planLargePage(3, 3, 15, 0, false);
+    expect(p0).toEqual({
+      page: 0,
+      pageCount: 2,
+      start: 0,
+      directCount: 8,
+      hasOverflow: true,
+      highlightActive: false,
+    });
+    const p1 = planLargePage(3, 3, 15, 1, false);
+    expect(p1).toEqual({
+      page: 1,
+      pageCount: 2,
+      start: 8,
+      directCount: 7,
+      hasOverflow: false,
+      highlightActive: false,
+    });
+
+    // Highlight-first 3×3 (page 0 holds 6 items total: 1× 2×2 + 5× 1×1, or 5 direct + overflow)
+    const h0 = planLargePage(3, 3, 10, 0, true);
+    expect(h0.highlightActive).toBe(true);
+    expect(h0.directCount).toBe(5);
+    expect(h0.hasOverflow).toBe(true);
+    expect(h0.pageCount).toBe(2);
+
+    const h1 = planLargePage(3, 3, 10, 1, true);
+    expect(h1.highlightActive).toBe(false);
+    expect(h1.start).toBe(5);
+    expect(h1.directCount).toBe(5);
+    expect(h1.hasOverflow).toBe(false);
+  });
+
+  it("sorts folder children by name, usage, and file type while keeping subfolders first", () => {
+    const base = normalizeLayout({
+      folders: {
+        "v:apps": { id: "v:apps", name: "Apps", color: "#fff", children: ["z.txt", "a.exe", "m.png", "v:sub"] },
+        "v:sub": { id: "v:sub", name: "Sub", color: "#888", children: [] },
+      },
+      placements: { "v:apps": { m: "M", p: 0, c: 0, r: 0 } },
+    });
+    const fid = "v:apps";
+    const info = (id: string) => {
+      if (id === "v:sub") return { name: "Sub", ext: "", usage: 1, isFolder: true };
+      if (id === "z.txt") return { name: "Zeta", ext: "txt", usage: 5, isFolder: false };
+      if (id === "a.exe") return { name: "Alpha", ext: "exe", usage: 2, isFolder: false };
+      return { name: "Mid", ext: "png", usage: 12, isFolder: false };
+    };
+    expect(sortFolderChildren(base, fid, "name", info).folders[fid].children).toEqual(["v:sub", "a.exe", "m.png", "z.txt"]);
+    expect(sortFolderChildren(base, fid, "usage", info).folders[fid].children).toEqual(["v:sub", "m.png", "z.txt", "a.exe"]);
+    expect(sortFolderChildren(base, fid, "type", info).folders[fid].children).toEqual(["v:sub", "a.exe", "m.png", "z.txt"]);
+    // Already sorted -> returns identical reference (no wasted commit/undo step)
+    const sorted = sortFolderChildren(base, fid, "usage", info);
+    expect(sortFolderChildren(sorted, fid, "usage", info)).toBe(sorted);
   });
 });

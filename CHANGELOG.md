@@ -4,6 +4,22 @@ Changes you'll notice in Folder Explorer. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
+### Added
+
+- 桌面右键可直接新建分组、添加小组件。支持时钟、日历、音乐、封面、歌词、系统监控、便签和待办，可拖动、调整大小、堆叠和滚轮切换。
+- 音乐卡片支持系统媒体控制、实时频谱、LRC 歌词和「落日玻璃」「星环黑胶」「浮光歌词」样式。
+- 新增液态玻璃分组面板、壁纸取色、中键环形菜单和工作场景。组内及全局搜索支持拼音和首字母。
+
+### Changed
+
+- 优化拖放、重命名、翻页和开合动效，减少大分组渲染及遮挡、游戏状态下的资源占用。
+
+### Fixed
+
+- 修复大文件夹快速开关时圆角跳变、缩放时图标抖动，以及分组列数、圆角和描边设置与实际显示不一致的问题。
+
 ## [0.3.10] - 2026-12-16
 
 ### Changed
@@ -128,7 +144,8 @@ The first tracked version. Every earlier build said "0.1.0" whatever it containe
 - No console window flashes from *New ▸* or at start.
 - Slow network shortcuts don't hold up the wallpaper and previews; desktop refreshes that change nothing aren't redrawn or saved; hidden windows use less memory.
 
-[Unreleased]: https://github.com/CartQwQ/folder-explorer/compare/v0.3.10...HEAD
+[Unreleased]: https://github.com/CartQwQ/folder-explorer/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/CartQwQ/folder-explorer/compare/v0.3.10...v0.4.0
 [0.3.10]: https://github.com/CartQwQ/folder-explorer/compare/v0.3.9...v0.3.10
 [0.3.9]: https://github.com/CartQwQ/folder-explorer/compare/v0.3.8...v0.3.9
 [0.3.8]: https://github.com/CartQwQ/folder-explorer/compare/v0.3.7...v0.3.8

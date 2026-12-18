@@ -15,6 +15,7 @@ import {
   commit,
   dirName,
   expectItemAt,
+  isPanelOpen,
   recordFileOpOnly,
   refreshItems,
   replaceLayout,
@@ -30,7 +31,7 @@ type Keys = { ctrl: boolean; shift: boolean };
 
 function targetAt(x: number, y: number, keys: Keys): DropTarget {
   const st = desk();
-  if (st.panel && panelGrid.panelEl) {
+  if (isPanelOpen(st.panel) && panelGrid.panelEl) {
     const r = panelGrid.panelEl.getBoundingClientRect();
     if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
       for (const tab of panelGrid.tabs.values()) {

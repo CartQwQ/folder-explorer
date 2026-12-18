@@ -1,0 +1,47 @@
+.liquid-skin {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 10% -15%, #ffffff43, transparent 52%),
+    radial-gradient(ellipse at 96% 112%, #88dfff38, transparent 44%),
+    linear-gradient(135deg, #d6f4ff12, transparent 44%, #e4d3ff14);
+  box-shadow:
+    inset 0 2px 3px #ffffff49, inset 1px 0 1px #ffffff50,
+    inset 0 -3px 5px #d3f2ff29, inset 0 0 16px #ffffff19;
+  transition: opacity var(--ui-quick, 150ms);
+}
+.liquid-skin::before, .liquid-skin::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.liquid-skin::before {
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(140deg, white, #f3fcff36 29%, transparent 46%, #e2faff32 72%, #fff);
+  mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+  mask-composite: exclude;
+}
+.liquid-skin::after {
+  background: linear-gradient(112deg, transparent 28%, #fff2 45%, #fff3 48%, transparent 65%);
+  animation: lens-sweep var(--ui-sweep, 680ms) cubic-bezier(.18,.6,.2,1) both;
+}
+.liquid-light {
+  position: absolute;
+  width: 320px;
+  height: 320px;
+  left: -160px;
+  top: -160px;
+  background: radial-gradient(closest-side, #fff3, #cdf4ff10 65%, transparent);
+  opacity: 0;
+  transition: translate var(--ui-quick, 150ms) ease-out, opacity var(--ui-base, 220ms);
+}
+@keyframes lens-sweep {
+  from { translate: -85% 0; }
+  to { translate: 85% 0; }
+}
+[data-closing] .liquid-skin { opacity: 0 !important; }
+:root[data-quiet] .liquid-skin::after, [data-reduced] .liquid-skin::after { display: none; }

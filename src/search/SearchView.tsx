@@ -10,6 +10,9 @@ import { applyTheme, DEFAULT_SETTINGS, normalizeSettings, rgba } from "../settin
 import type { DesktopItem, FoundFile, Layout, RecentFile, Settings, StartApp } from "../types";
 import { useDialogFocus } from "../ui/dialog";
 import { calculate } from "./calc";
+import { best, fold, scoreWords } from "./match";
+import { widgets } from "../desktop/tools";
+import { queryPlugin } from "./plugins";
 import { pageName, SETTINGS_PAGES } from "./settingsPages";
 import "./search.css";
 
@@ -26,6 +29,7 @@ type Entry = {
   parsingName?: string;
   icon?: string;
   color?: string | null;
+  scene?: boolean;
   /** calc: the result text; setting: its ms-settings: URI; command: its id */
   value?: string;
 };
@@ -52,6 +56,11 @@ const menuAction = (id: string) => () => {
 const paletteAction = (id: string) => () => emitToWindow("desktop", "palette-action", { id });
 
 const COMMANDS: { id: string; name: string; run: () => Promise<unknown> }[] = [
+  ...Object.entries({
+    widgets:"添加桌面小组件",
+    "media:toggle":"音乐 · 播放或暂停","media:prev":"音乐 · 上一首","media:next":"音乐 · 下一首",
+    ...Object.fromEntries(Object.entries(widgets).map(([kind,[name]])=>[`widget:${kind}`,`添加组件 · ${name}`])),
+  }).map(([id,name])=>({id,name,run:paletteAction(id)})),
   { id: "refresh", name: t.palette.refresh, run: menuAction("refresh") },
   { id: "autoarrange", name: t.palette.autoArrange, run: menuAction("autoarrange") },
   { id: "sort:name", name: t.palette.sortName, run: menuAction("sort:name") },
@@ -81,53 +90,6 @@ const COMMANDS: { id: string; name: string; run: () => Promise<unknown> }[] = [
   { id: "windows-icons", name: t.palette.windowsIcons, run: () => api.setWindowsIconsMode(true) },
 ];
 
-// ---------------------------------------------------------------- matching
-
-const fold = (s: string) =>
-  s
-    .toLowerCase() // locale-free: İ → i + dot (stripped below), ı → i, so Turkish names match in any UI language
-    .replace(/ı/g, "i")
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "");
-
-function score(name: string, q: string): number {
-  const n = fold(name);
-  if (!q) return 1;
-  if (n === q) return 1000;
-  if (n.startsWith(q)) return 800 - n.length;
-  const words = n.split(/[\s\-_.()]+/);
-  if (words.some((w) => w.startsWith(q))) return 600 - n.length;
-  const i = n.indexOf(q);
-  if (i >= 0) return 400 - i;
-  // initials: "vsc" -> "Visual Studio Code"
-  const initials = words.filter(Boolean).map((w) => w[0]).join("");
-  if (q.length >= 2 && initials.startsWith(q)) return 300 - n.length;
-  return -1;
-}
-
-/** Several words ("visual code"): each must match, the weakest counts. */
-function scoreWords(name: string, q: string): number {
-  const s = score(name, q);
-  if (s >= 0 || !q.includes(" ")) return s;
-  let min = Infinity;
-  for (const w of q.split(/\s+/).filter(Boolean)) {
-    const v = score(name, w);
-    if (v < 0) return -1;
-    min = Math.min(min, v);
-  }
-  return min - 100;
-}
-
-/** The `max` best matches; `keepAll` keeps non-matching ones last (the index already matched them). */
-function best<T>(list: T[], q: string, nameOf: (x: T) => string, max: number, keepAll = false): T[] {
-  return list
-    .map((x) => ({ x, s: scoreWords(nameOf(x), q) }))
-    .filter((r) => keepAll || r.s >= 0)
-    .sort((a, b) => b.s - a.s)
-    .slice(0, max)
-    .map((r) => r.x);
-}
-
 const parentOf = (p: string) => p.replace(/[\\/][^\\/]*$/, "");
 
 function buildEntries(layout: Layout, items: DesktopItem[]): Entry[] {
@@ -137,7 +99,8 @@ function buildEntries(layout: Layout, items: DesktopItem[]): Entry[] {
     if (isFolderId(id)) {
       const f = layout.folders[id];
       if (!f) return;
-      out.push({ key: id, group: "desktop", kind: "folder", name: f.name, sub: path.join(" › ") || t.groupDesktop, id, color: f.color });
+      out.push({ key: id, group: "desktop", kind: "folder", name: f.name, sub: path.join(" › ") || t.groupDesktop, id, color: f.color,
+        scene:!f.kind && !f.lock && f.children.length>0 });
       // a locked group's content stays hidden, also from search
       if (!f.lock) for (const c of f.children) visit(c, [...path, f.name]);
       return;
@@ -239,6 +202,8 @@ export function SearchView() {
     const win = getCurrentWindow();
     const subs: Promise<() => void>[] = [
       on<{ initial: string }>("search-open", (p) => {
+        // 窗口会复用。只重播外壳，保持输入框焦点和输入法上下文。
+        rootRef.current?.classList.add("revealing");
         flushSync(() => {
           setQ(p?.initial ?? "");
           setSelKey(null);
@@ -274,7 +239,7 @@ export function SearchView() {
   // Windows Search index: debounced, only the newest answer counts
   useEffect(() => {
     const query = q.trim();
-    if (!prefs.files || query.startsWith(">") || [...query].length < 3 || calculate(query)) {
+    if (!prefs.files || query.startsWith(">") || [...query].length < 3 || queryPlugin(query) || calculate(query)) {
       fileSeq.current++;
       setFiles([]);
       return;
@@ -295,7 +260,8 @@ export function SearchView() {
     const raw = q.trim();
     if (raw.startsWith(">")) {
       const cq = fold(raw.slice(1).trim());
-      return best(COMMANDS, cq, (c) => c.name, COMMANDS.length).map((c) => ({
+      const commands=[...COMMANDS,...entries.filter(e=>e.scene).map(e=>({id:`scene:${e.id}`,name:`启动场景 · ${e.name}`}))];
+      return best(commands, cq, (c) => c.name).map((c) => ({
         key: `cmd:${c.id}`,
         group: "commands",
         kind: "command",
@@ -312,6 +278,8 @@ export function SearchView() {
       ];
     }
     const out: Entry[] = [];
+    const plugin=queryPlugin(raw);
+    if(plugin) return [{key:"calc",kind:"calc",group:"calc",name:plugin.value,sub:copied==="calc"?t.calcCopied:`${plugin.name} · ${t.calcCopyHint}`,value:plugin.value}];
     if (prefs.calculator) {
       const c = calculate(raw);
       if (c) {
@@ -424,7 +392,8 @@ export function SearchView() {
           await api.openItem(`https://www.google.com/search?q=${encodeURIComponent(q.trim())}`);
           break;
         case "command":
-          await COMMANDS.find((c) => c.id === e.value)?.run();
+          if(e.value?.startsWith("scene:")) await paletteAction(e.value)();
+          else await COMMANDS.find((c) => c.id === e.value)?.run();
           break;
       }
     } catch (err) {
@@ -439,6 +408,7 @@ export function SearchView() {
   };
 
   const onKey = (ev: React.KeyboardEvent) => {
+    if (ev.nativeEvent.isComposing || ev.keyCode === 229) return;
     if (ev.key === "Escape") {
       ev.preventDefault();
       api.hideSearch().catch(() => {});
@@ -463,6 +433,9 @@ export function SearchView() {
       aria-modal="true"
       aria-label={t.secSearch}
       className="search-root"
+      onAnimationEnd={(e) => {
+        if (e.animationName === "palette-reveal") e.currentTarget.classList.remove("revealing");
+      }}
       style={{ ["--accent" as string]: accent, ["--accent-soft" as string]: rgba(accent, 0.22) }}
     >
       <div className="search-bar">

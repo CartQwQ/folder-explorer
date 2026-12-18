@@ -22,9 +22,8 @@ fn main() {
         folder_explorer_lib::quit_running();
         return;
     }
-    // Windows' Yeni ▸ Folder Explorer grubu: the running desktop makes the group. A dev build never
-    // starts from it: its UI comes from the dev server, so alone it would cover the desktop blank.
-    if args.iter().any(|a| a == "--new-group") && (folder_explorer_lib::new_group() || cfg!(debug_assertions)) {
+    // 优先把桌面菜单命令交给已运行的实例，避免启动第二个 WebView。
+    if folder_explorer_lib::forward_desktop_action(&args) {
         return;
     }
     // Installer, after copying the files (the app is not running then): its "start with Windows" and language choices.

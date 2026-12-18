@@ -64,6 +64,7 @@ let box: DOMRect | null = null;
 let row: { el: HTMLElement; cx: number }[] = [];
 let stale: HTMLElement[] = [];
 let cellW = 1;
+let maxZoom = 1.3;
 let px = 0;
 let py = 0;
 let raf = 0;
@@ -90,6 +91,11 @@ function collectRow(tile: HTMLElement) {
   const rects = tiles.map((el) => el.getBoundingClientRect());
   const centres = rects.map((r) => r.left + r.width / 2);
   cellW = rects[i].width || 1;
+  // 以选中层下边缘为支点，限制大图标和桌面首行向上伸出的距离。
+  const size = tile.querySelector<HTMLElement>(".tile-icon")?.offsetWidth ?? 0;
+  const page = tile.closest(".page");
+  const room = page ? Math.max(0, rects[i].top - page.getBoundingClientRect().top) : 12;
+  maxZoom = Math.min(1.3, 1 + Math.min(12, room) / (size + 8));
   return rowNeighbours(
     rects.map((r) => r.top),
     centres,
@@ -110,7 +116,7 @@ function apply() {
   const mode = pointerMode();
   if (!hovered || !mode) return;
   if (mode === "magnify") {
-    for (const n of row) n.el.style.setProperty("--mag", magnifyScale((n.cx - px) / cellW).toFixed(3));
+    for (const n of row) n.el.style.setProperty("--mag", magnifyScale((n.cx - px) / cellW, maxZoom).toFixed(3));
   } else if (box) {
     // the icon sits in the upper part of the tile: tilt around the tile's centre line and its icon
     const half = Math.min(box.width, box.height) / 2;

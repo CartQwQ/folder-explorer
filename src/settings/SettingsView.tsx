@@ -1,38 +1,51 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
   Archive,
+  CalendarDays,
   Check,
+  Clock3,
+  Disc3,
   Folder,
   Gauge,
   Grid3x3,
   Image,
   Info,
   Layers,
+  LayoutGrid,
   MousePointerClick,
+  Music2,
+  Plus,
   Palette,
   Search,
   Sparkles,
+  StickyNote,
   SwatchBook,
   Type,
   Volume2,
   type LucideIcon,
 } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
+import { ChoiceTrack } from "../ui/ChoiceTrack";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, emitToWindow, mediaUrl, on } from "../api";
 import { locale, t } from "../i18n";
 import { cellMetrics } from "../layout/grid";
 import { parseBuild, versionText } from "../version";
-import { ACCENTS, applyTheme, DEFAULT_SETTINGS, FOLDER_COLORS, normalizeSettings, spring } from "../settings";
+import { ACCENTS, applyTheme, DEFAULT_SETTINGS, FOLDER_COLORS, groupBoxParts, groupBoxStyle, normalizeSettings, resolveTheme, spring } from "../settings";
 import { applyPreset, choosePreset, customLookSettings, readThemeFile, applyThemePatch, THEME_PRESETS, themeFile, visualSettings } from "../themes";
 import type { BackupInfo, IconShape, MonitorInfo, PersistedState, Settings, WallpaperSpec } from "../types";
+import { widgetKinds, type WidgetKind } from "../types";
+import { widgets } from "../desktop/tools";
+import { useLiquidGlass } from "../ui/LiquidGlass";
 import { AutoColor, Colors, pct, px, Row, Seg, Slider, times, Toggle } from "./controls";
 import { IconSample, MockFolder, PageIndicator, plateRadius, ThemeThumb, WallpaperThumb } from "./previews";
 import { previewSound } from "../desktop/sounds";
 import { WallpaperEditor } from "./WallpaperEditor";
+import "../ui/widgetSkin.css";
 import "./settings.css";
 
 type Section =
+  | "tools"
   | "appearance"
   | "themes"
   | "wallpaper"
@@ -48,6 +61,7 @@ type Section =
   | "about";
 
 const SECTIONS: { id: Section; label: string; icon: LucideIcon }[] = [
+  { id: "tools", label: t.tools.title, icon: LayoutGrid },
   { id: "appearance", label: t.secAppearance, icon: Palette },
   { id: "themes", label: t.secThemes, icon: SwatchBook },
   { id: "wallpaper", label: t.secWallpaper, icon: Image },
@@ -65,13 +79,13 @@ const SECTIONS: { id: Section; label: string; icon: LucideIcon }[] = [
 
 export function SettingsView() {
   const [s, setS] = useState<Settings>(DEFAULT_SETTINGS);
-  const [section, setSection] = useState<Section>("appearance");
+  const [section, setSection] = useState<Section>("tools");
+  const [backward, setBackward] = useState(false);
   const saveTimer = useRef<number | undefined>(undefined);
   const latest = useRef(s);
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    applyTheme(DEFAULT_SETTINGS);
     api
       .loadState()
       .then((st) => {
@@ -80,7 +94,7 @@ export function SettingsView() {
         setS(n);
         applyTheme(n);
       })
-      .catch(console.error);
+      .catch(() => applyTheme(DEFAULT_SETTINGS));
     const sub = on<{ settings: unknown }>("settings-changed", (p) => {
       const n = normalizeSettings(p.settings);
       latest.current = n;
@@ -105,9 +119,17 @@ export function SettingsView() {
     saveTimer.current = window.setTimeout(() => api.saveSettings(next).catch(console.error), 120);
   };
 
+  const navigate = (next: Section) => {
+    const index = (id: Section) => SECTIONS.findIndex((x) => x.id === id);
+    if (next !== section) setBackward(index(next) < index(section));
+    setSection(next);
+    mainRef.current?.scrollTo(0, 0);
+  };
+
   return (
     <div className="settings-root">
       <nav className="settings-nav">
+        <ChoiceTrack value={section} />
         <div className="settings-brand">
           <div className="logo">
             <i style={{ background: "#FFD25A" }} />
@@ -122,10 +144,7 @@ export function SettingsView() {
             key={id}
             className="nav-item"
             data-active={section === id}
-            onClick={() => {
-              setSection(id);
-              mainRef.current?.scrollTo(0, 0);
-            }}
+            onClick={() => navigate(id)}
           >
             <I size={17} strokeWidth={1.8} />
             {label}
@@ -133,15 +152,9 @@ export function SettingsView() {
         ))}
       </nav>
       <main className="settings-main" ref={mainRef}>
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={section}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.16 }}
-          >
+          <div className="settings-page" key={section} data-backward={backward}>
             <h1>{SECTIONS.find((x) => x.id === section)?.label}</h1>
+            {section === "tools" && <DesktopTools s={s} update={update} openFolders={() => navigate("folders")} />}
             {section === "appearance" && <Appearance s={s} update={update} />}
             {section === "themes" && <ThemesSec s={s} update={update} />}
             {section === "wallpaper" && <WallpaperSec s={s} update={update} />}
@@ -155,8 +168,7 @@ export function SettingsView() {
             {section === "performance" && <PerformanceSec s={s} update={update} />}
             {section === "backup" && <BackupSec update={update} />}
             {section === "about" && <About />}
-          </motion.div>
-        </AnimatePresence>
+          </div>
       </main>
     </div>
   );
@@ -176,6 +188,75 @@ function Title({ children }: { children: string }) {
 }
 
 // ---------------------------------------------------------------- sections
+
+// 缩略图仅展示排版和配色，不启动媒体会话、计时器或系统采样。
+function WidgetThumb({ kind }: { kind: WidgetKind }) {
+  return (
+    <span className="widget-thumb w-skin" data-kind={kind} aria-hidden="true">
+      {kind === "clock" && <b>09:41</b>}
+      {kind === "calendar" && <><b>18</b><i /></>}
+      {kind === "cover" && <i className="w-record" />}
+      {kind === "music" && <><i className="w-record" /><b>Ⅱ</b></>}
+      {kind === "system" && <><i /><i /><i /></>}
+      {(kind === "lyrics" || kind === "note" || kind === "todo") && <><i /><i /><i /></>}
+    </span>
+  );
+}
+
+function DesktopTools({ s, update, openFolders }: SecProps & { openFolders: () => void }) {
+  const [status, setStatus] = useState("");
+  const locked = s.behavior.lockLayout;
+  const failed = () => setStatus(t.operationFailed);
+  useEffect(() => {
+    const sub = on<{ kind: WidgetKind; added: boolean }>("widget-result", ({ kind, added }) => {
+      setStatus(added ? `${widgets[kind][0]} · ${t.tools.added}` : t.operationFailed);
+    });
+    return () => { void sub.then((off) => off()); };
+  }, []);
+
+  return (
+    <>
+      <div className="card">
+        <Row title={t.tools.add} desc={locked ? t.layoutLocked : t.tools.hint} stack>
+          <div className="widget-picker">
+            {widgetKinds.map((kind) => {
+              const [name, w, h] = widgets[kind];
+              return (
+                <button key={kind} disabled={locked} aria-label={`${t.tools.add} · ${name}`}
+                  onClick={() => {
+                    setStatus("");
+                    emitToWindow("desktop", "palette-action", { id: `widget:${kind}`, feedback: true }).catch(failed);
+                  }}>
+                  <WidgetThumb kind={kind} />
+                  <Plus size={15} />
+                  <span>{name}</span>
+                  <small>{w} × {h}</small>
+                </button>
+              );
+            })}
+          </div>
+          <div role="status" className="row-desc">{status || t.tools.lyricsHint}</div>
+        </Row>
+      </div>
+      <div className="card">
+        <Row title={t.styleLiquid} desc={t.liquidHint}>
+          <button className="btn" onClick={openFolders}>{t.folderStyle} ›</button>
+        </Row>
+        <Row title={t.tools.commands} desc={t.tools.commandsHint}>
+          <button className="btn" onClick={() => api.showSearch(">").catch(failed)}>{t.cm.open}</button>
+        </Row>
+        <Row title={t.tools.ring} desc={t.tools.ringHint} />
+        <Row title={t.tools.scenes} desc={t.tools.scenesHint} />
+        <Row title={t.accentFromWp} desc={t.accentFromWpDesc}>
+          <Toggle on={s.wallpaper.accentFromWallpaper} onChange={(v) => groupSetter(update, "wallpaper")({ accentFromWallpaper: v })} />
+        </Row>
+        <Row title={t.quickLookSetting} desc={t.quickLookSettingDesc}>
+          <Toggle on={s.behavior.quickLook} onChange={(v) => groupSetter(update, "behavior")({ quickLook: v })} />
+        </Row>
+      </div>
+    </>
+  );
+}
 
 function Appearance({ s, update }: SecProps) {
   const sel = groupSetter(update, "selection");
@@ -773,27 +854,51 @@ function LabelsSec({ s, update }: SecProps) {
   );
 }
 
+const previewIcons = [Music2, Image, Clock3, Folder, CalendarDays, StickyNote, SwatchBook, Disc3];
+const previewColors = ["#f45475", "#19aa92", "#283044", "#3089ec", "#984fed", "#ed923f", "#397deb", "#4b5063"];
+
+function PanelSample({ s }: { s: Settings }) {
+  const { style, panelColumns: cols, defaultColor } = s.folders;
+  const { panel, panelBlur } = s.transparency;
+  const width = 26 + cols * 34;
+  const lens = useLiquidGlass(style === "liquid", width, 104, 30, panelBlur, panel, s.animation.reduceMotion);
+  const box = groupBoxParts(s.groupBox, { tint: defaultColor ?? s.accent, dark: resolveTheme(s.theme) === "dark" });
+  return (
+    <div className="preview-strip panel-sample" aria-hidden="true">
+      <MockFolder s={s} />
+      <div className="sample-surface" key={style} data-style={style} {...lens.track}
+        style={{ width, gridTemplateColumns: `repeat(${cols}, 25px)`, ...groupBoxStyle(box),
+          backdropFilter: lens.backdrop ?? (panel ? "blur(var(--panel-blur)) saturate(1.5)" : "none") }}>
+        {lens.skin}
+        {Array.from({ length: cols * 2 }, (_, i) => {
+          const Icon = previewIcons[i % previewIcons.length];
+          return <Icon key={i} size={25} style={{ background: previewColors[i % previewColors.length] }} />;
+        })}
+      </div>
+    </div>
+  );
+}
+
 function FoldersSec({ s, update }: SecProps) {
   const set = groupSetter(update, "folders");
   const gb = groupSetter(update, "groupBox");
   return (
     <>
-      <div className="preview-strip">
-        <MockFolder s={s} />
-        <MockFolder s={s} size={56} />
-      </div>
+      <PanelSample s={s} />
+      <p className="small-note">{t.groupDefaultsHint}</p>
       <div className="card">
-        <Row title={t.folderStyle}>
+        <Row title={t.folderStyle} desc={s.folders.style === "liquid" ? t.liquidHint : undefined}>
           <Seg
             value={s.folders.style}
             options={[
               { v: "ios", label: t.styleIos },
               { v: "android", label: t.styleAndroid },
+              { v: "liquid", label: t.styleLiquid },
             ]}
-            onChange={(v) => set(v === "ios" ? { style: v, preview: 3, radius: 0.26 } : { style: v, preview: 2, radius: 0.5 })}
+            onChange={(v) => set({ style: v })}
           />
         </Row>
-        <Row title={t.preview}>
+        <Row title={t.preview} desc={t.previewDensityHint}>
           <Seg
             value={s.folders.preview}
             options={[

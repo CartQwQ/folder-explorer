@@ -1,7 +1,7 @@
 import { api } from "../api";
 import { t } from "../i18n";
 import { cellAt, gridAt, primaryGrid } from "../layout/grid";
-import { createFenceAt, createHeadingNear, HEADING_WIDTH, isFence, isLarge, setCollapsed } from "../layout/blocks";
+import { createFenceAt, createHeadingNear, HEADING_WIDTH, isFence, isLarge, largePreview, setCollapsed, supportsHighlightFirst } from "../layout/blocks";
 import {
   createFolderAt,
   DEFAULT_FENCE_SIZE,
@@ -17,12 +17,16 @@ import {
   remapIds,
   renameFolder,
   setCustom,
+  setFolderColor,
+  setFolderLook,
   setHeading,
   setLargeFolder,
+  sortFolderChildren,
   sortMonitor,
   spanOf,
   updateFolder,
   withSpan,
+  type FolderSortKey,
   type SortKey,
 } from "../layout/model";
 import {
@@ -43,6 +47,7 @@ import {
   commit,
   displayName,
   expectNewItem,
+  isPanelOpen,
   recordOpen,
   redo,
   refreshItems,
@@ -77,18 +82,28 @@ export function openId(id: string) {
     .catch(() => toast(t.operationFailed));
 }
 
-let closingLargeTimer: number | undefined;
+let panelSession = 0;
+let closePanelTimer: number | undefined;
 
-export function clearClosingLarge(folderId?: string) {
-  window.clearTimeout(closingLargeTimer);
-  const cur = get().closingLargeId;
-  if (!cur) return;
-  if (folderId && cur !== folderId) return;
-  set({ closingLargeId: null });
+/** Finalize a closing panel when its close animation settles (or hits the ceiling timer). */
+export function finishClosePanel(session?: number) {
+  const p = get().panel;
+  if (!p || !p.closing) return;
+  if (session !== undefined && p.session !== session) return;
+  window.clearTimeout(closePanelTimer);
+  set({ panel: null });
+}
+
+/** Immediately drop any mid-close panel (e.g. when a drag starts on the desktop). */
+export function abortClosingPanel() {
+  const p = get().panel;
+  if (!p || !p.closing) return;
+  window.clearTimeout(closePanelTimer);
+  set({ panel: null });
 }
 
 export function openFolder(folderId: string, opts: { editTitle?: boolean } = {}) {
-  const { layout, panel, grids, closingLargeId } = get();
+  const { layout, panel, grids } = get();
   if (!layout.folders[folderId]) return;
   const locked = lockedOnPath(folderId);
   if (locked) {
@@ -97,15 +112,17 @@ export function openFolder(folderId: string, opts: { editTitle?: boolean } = {})
   }
   const stack = folderPath(layout, folderId);
   const top = stack[0];
+  const sameRoot = !!panel && panel.stack[0] === top;
   // a group inside a fence: its own tile there, not the fence's title bar
   const inFence = stack.length > 1 && isFence(layout, top) ? stack[1] : undefined;
   const isTopLarge = !inFence && isLarge(layout, top);
-  // If reopening while the same large folder is mid-close, reuse its pre-scale snapshot so desktop
-  // depth pullback never distorts the measured coordinates.
-  const largeSnapshot = panel
+  // Same-root interrupt preserves the active session & pre-scale snapshot so springs reverse velocity smoothly.
+  // Cross-location switch increments `session` so React synchronously unmounts the old panel in 0ms with zero ghosting.
+  const session = sameRoot ? panel.session : ++panelSession;
+  const largeSnapshot = sameRoot
     ? panel.largeSnapshot
     : isTopLarge
-      ? (closingLargeId === top ? getLastLargeSnapshot(top) : null) ?? captureLargeSnapshot(top)
+      ? captureLargeSnapshot(top) ?? getLastLargeSnapshot(top)
       : null;
   const r = largeSnapshot
     ? {
@@ -116,52 +133,84 @@ export function openFolder(folderId: string, opts: { editTitle?: boolean } = {})
       }
     : rectOf(inFence ?? top);
   const pl = layout.placements[top];
-  const monitorId = panel?.monitorId ?? pl?.m ?? primaryGrid(grids).monitorId;
-  window.clearTimeout(closingLargeTimer);
+  const monitorId = sameRoot ? panel.monitorId : pl?.m ?? primaryGrid(grids).monitorId;
+  window.clearTimeout(closePanelTimer);
   set({
     panel: {
+      session,
+      closing: false,
       stack,
       monitorId,
-      from: panel ? panel.from : inFence,
-      origin: panel ? panel.origin : r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null,
+      from: sameRoot ? panel.from : inFence,
+      origin: sameRoot ? panel.origin : r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null,
       largeSnapshot,
       editTitle: !!opts.editTitle,
       dir: 1,
       openedAt: Date.now(),
     },
-    closingLargeId: null,
     selection: new Set(),
   });
   playSound("open");
 }
 
 export function closePanel() {
-  const p = get().panel;
-  if (p) playSound("close");
-  const closingLargeId = p?.largeSnapshot && !p.from ? p.stack[0] : null;
-  window.clearTimeout(closingLargeTimer);
-  if (closingLargeId) {
-    // Safety fallback in case exit callback is skipped (e.g. layout change or reduced motion)
-    closingLargeTimer = window.setTimeout(() => clearClosingLarge(closingLargeId), 700);
+  const { panel: p, settings } = get();
+  if (!isPanelOpen(p)) return;
+  playSound("close");
+  window.clearTimeout(closePanelTimer);
+  const rename = get().rename?.where === "panel" ? null : get().rename;
+  if (settings.animation.reduceMotion) {
+    set({ panel: null, selection: new Set(), rename });
+    return;
   }
+  const session = p.session;
+  const ceilingMs = Math.round(520 / Math.max(0.25, settings.animation.speed));
+  closePanelTimer = window.setTimeout(() => finishClosePanel(session), Math.max(240, ceilingMs));
   set({
-    panel: null,
-    closingLargeId,
+    panel: { ...p, closing: true, editTitle: false },
     selection: new Set(),
-    rename: get().rename?.where === "panel" ? null : get().rename,
+    rename,
   });
+}
+
+/** Top-level non-fence folders on the same monitor & page in reading order (for ← / → quick switch). */
+export function siblingFoldersOf(folderId: string): string[] {
+  const { layout, pages } = get();
+  const pl = layout.placements[folderId];
+  if (!pl) return [];
+  const page = pages[pl.m] ?? pl.p;
+  return Object.entries(layout.placements)
+    .filter(([id, p]) => {
+      if (p.m !== pl.m || p.p !== page) return false;
+      const f = layout.folders[id];
+      return !!f && f.display !== "fence";
+    })
+    .sort(([, a], [, b]) => (a.r !== b.r ? a.r - b.r : a.c - b.c))
+    .map(([id]) => id);
+}
+
+/** Switch an open top-level folder panel directly to the previous/next folder on the same desktop page. */
+export function cycleSiblingFolder(dir: -1 | 1) {
+  const p = get().panel;
+  if (!isPanelOpen(p) || p.from || p.stack.length !== 1) return;
+  const list = siblingFoldersOf(p.stack[0]);
+  if (list.length < 2) return;
+  const idx = list.indexOf(p.stack[0]);
+  if (idx < 0) return;
+  const nextId = list[(idx + dir + list.length) % list.length];
+  if (nextId && nextId !== p.stack[0]) openFolder(nextId);
 }
 
 export function panelBack() {
   const p = get().panel;
-  if (!p) return;
+  if (!isPanelOpen(p)) return;
   if (p.stack.length <= 1) closePanel();
   else set({ panel: { ...p, stack: p.stack.slice(0, -1), dir: -1, editTitle: false }, selection: new Set() });
 }
 
 export function panelGoTo(depth: number) {
   const p = get().panel;
-  if (!p) return;
+  if (!isPanelOpen(p)) return;
   if (depth < 0) return closePanel();
   if (depth >= p.stack.length - 1) return;
   set({ panel: { ...p, stack: p.stack.slice(0, depth + 1), dir: -1, editTitle: false }, selection: new Set() });
@@ -169,7 +218,7 @@ export function panelGoTo(depth: number) {
 
 export function panelEnter(folderId: string) {
   const p = get().panel;
-  if (!p) return openFolder(folderId);
+  if (!isPanelOpen(p)) return openFolder(folderId);
   const locked = lockedOnPath(folderId);
   if (locked) {
     requestUnlock(locked, () => panelEnter(folderId));
@@ -180,7 +229,7 @@ export function panelEnter(folderId: string) {
 
 export const currentPanelFolder = () => {
   const p = get().panel;
-  return p ? p.stack[p.stack.length - 1] : null;
+  return isPanelOpen(p) ? p.stack[p.stack.length - 1] : null;
 };
 
 // ---------------------------------------------------------------- delete
@@ -259,6 +308,7 @@ export async function deleteFolderDeep(folderIds: string[], fileIds: string[]) {
 // ---------------------------------------------------------------- rename
 
 export function startRename(id: string) {
+  if (get().layout.headings[id]?.widget) return;
   const { panel } = get();
   set({ rename: { id, where: panel ? "panel" : "desktop" }, selection: new Set([id]) });
 }
@@ -301,7 +351,7 @@ export async function commitRename(id: string, value: string) {
 
 // ---------------------------------------------------------------- menus
 
-function cellAtWindowPoint(x: number, y: number): Placement | null {
+export function cellAtWindowPoint(x: number, y: number): Placement | null {
   const { grids, pages } = get();
   const g = gridAt(grids, x, y);
   if (!g) return null;
@@ -325,6 +375,7 @@ export async function showItemMenu(id: string, at?: [number, number]) {
   if (isHeadingId(id)) {
     const h = layout.headings[id];
     if (!h) return;
+    if (h.widget) return (await import("./widgetActions")).widgetMenu(id);
     set({ selection: new Set([id]) });
     try {
       const chosen = await api.nativeMenu(headingMenu(h), at ?? null);
@@ -341,19 +392,40 @@ export async function showItemMenu(id: string, at?: [number, number]) {
     set({ selection: new Set([id]) });
     try {
       const pl = layout.placements[id];
-      const size: GroupSizeState | undefined = pl
+      const sp = pl ? spanOf(pl) : null;
+      const size: GroupSizeState | undefined = pl && sp
         ? f.display === "fence"
           ? "fence"
           : f.display === "large"
-            ? (() => {
-                const sp = spanOf(pl);
-                if (sp.w === 2 && sp.h === 2) return "large-2x2";
-                if (sp.w === 3 && sp.h === 3) return "large-3x3";
-                return "large-other";
-              })()
+            ? sp.w === 2 && sp.h === 1
+              ? "large-2x1"
+              : sp.w === 1 && sp.h === 2
+                ? "large-1x2"
+                : sp.w === 2 && sp.h === 2
+                  ? "large-2x2"
+                  : sp.w === 3 && sp.h === 2
+                    ? "large-3x2"
+                    : sp.w === 2 && sp.h === 3
+                      ? "large-2x3"
+                      : sp.w === 3 && sp.h === 3
+                        ? "large-3x3"
+                        : sp.w === 3 && sp.h === 4
+                          ? "large-3x4"
+                          : "large-other"
             : "small"
         : undefined;
-      const chosen = await api.nativeMenu(groupMenu(isFence(layout, id), f.collapsed, size), at ?? null);
+      const preview = sp && largePreview(sp, f.look?.preview ?? get().settings.folders.preview);
+      const highlight =
+        f.display === "large" && preview
+          ? { available: supportsHighlightFirst(preview.cols, preview.rows), active: !!f.look?.highlightFirst }
+          : undefined;
+      const canSort = !f.kind && f.children.length > 1;
+      const menu=groupMenu(isFence(layout, id), f.collapsed, size, highlight, canSort);
+      if(!f.kind && f.children.length) menu.splice(1,0,
+        {id:"scene:run",text:"启动场景 · 打开组内应用"},
+        {id:"scene:save",text:"记住当前窗口布局"});
+      const chosen = await api.nativeMenu(menu, at ?? null);
+      if(chosen?.startsWith("scene:")) return (await import("./scenes")).scene(id,chosen==="scene:save");
       if (chosen) groupAction(chosen.slice("group:".length), id);
     } catch (e) {
       console.warn("group menu", e);
@@ -643,10 +715,48 @@ function groupAction(action: string, fid: string) {
   else if (action === "settings") set({ dialog: { kind: "customize", id: fid } });
   else if (action === "collapse") commit(setCollapsed(layout, fid, !f.collapsed));
   else if (action === "size:small") commit(updateFolder(layout, grids, fid, { display: null }));
+  else if (action === "size:2x1") commit(setLargeFolder(layout, grids, fid, 2, 1));
+  else if (action === "size:1x2") commit(setLargeFolder(layout, grids, fid, 1, 2));
   else if (action === "size:2x2") commit(setLargeFolder(layout, grids, fid, 2, 2));
+  else if (action === "size:3x2") commit(setLargeFolder(layout, grids, fid, 3, 2));
+  else if (action === "size:2x3") commit(setLargeFolder(layout, grids, fid, 2, 3));
   else if (action === "size:3x3") commit(setLargeFolder(layout, grids, fid, 3, 3));
+  else if (action === "size:3x4") commit(setLargeFolder(layout, grids, fid, 3, 4));
   else if (action === "size:fence") commit(updateFolder(layout, grids, fid, { display: "fence" }));
-  else if (action === "dissolve") void deleteIds([fid]);
+  else if (action === "highlightFirst") commit(setFolderLook(layout, fid, { ...f.look, highlightFirst: !f.look?.highlightFirst }));
+  else if (action === "sort:name" || action === "sort:usage" || action === "sort:type") {
+    const key = action.slice("sort:".length) as FolderSortKey;
+    const { itemMap } = get();
+    const usage = layout.usage ?? {};
+    const next = sortFolderChildren(layout, fid, key, (childId) => {
+      const it = itemMap.get(childId);
+      const sub = layout.folders[childId];
+      const name = sub ? sub.name : it ? baseName(it.name) : childId;
+      const isFolder = !!sub || it?.kind === "folder";
+      const ext = it && !isFolder ? (it.name.includes(".") ? it.name.slice(it.name.lastIndexOf(".") + 1) : "") : "";
+      const u = usage[childId];
+      return { name, ext, usage: u ? u.n : 0, isFolder };
+    });
+    if (next !== layout) {
+      const entry = commit(next);
+      toast(t.cm.groupSorted, { label: t.undo, run: () => undoEntry(entry) });
+    }
+  } else if (action === "preset:frosted") {
+    const c1 = setFolderColor(layout, fid, "#ffffff");
+    commit(setFolderLook(c1, fid, { ...f.look, opacity: 0.28, panelOpacity: 0.58 }));
+  } else if (action === "preset:dark") {
+    const c1 = setFolderColor(layout, fid, "#141822");
+    commit(setFolderLook(c1, fid, { ...f.look, opacity: 0.46, panelOpacity: 0.72 }));
+  } else if (action === "preset:clear") {
+    const c1 = setFolderColor(layout, fid, "#ffffff");
+    commit(setFolderLook(c1, fid, { ...f.look, opacity: 0.14, panelOpacity: 0.36 }));
+  } else if (action === "preset:default") {
+    const nextLook = { ...f.look };
+    delete nextLook.opacity;
+    delete nextLook.panelOpacity;
+    const c1 = setFolderColor(layout, fid, null);
+    commit(setFolderLook(c1, fid, nextLook));
+  } else if (action === "dissolve") void deleteIds([fid]);
   else if (action === "delete") askDeleteFolderDeep([fid]);
 }
 

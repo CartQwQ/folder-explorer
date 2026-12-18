@@ -3,7 +3,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { mediaUrl } from "../api";
 import { t } from "../i18n";
-import { fontStack, groupTileStyle, labelShadow, plateColor, plateRadius, resolveTheme, rgba } from "../settings";
+import { fontStack, groupTileStyle, labelShadow, plateColor, plateRadius, resolveTheme } from "../settings";
 import type { Settings, WallpaperSpec } from "../types";
 
 export { fontStack, plateRadius };
@@ -29,13 +29,6 @@ const GLYPHS: ReactNode[] = [
     <path d="M15 22h18M15 28h18M15 34h12" stroke="#3b82f6" strokeWidth="2.5" strokeLinecap="round" />
   </svg>,
 ];
-
-export function selectionStyle(s: Settings): CSSProperties {
-  const c = s.selection.color ?? s.accent;
-  if (s.selection.style === "outline") return { boxShadow: `inset 0 0 0 2px ${rgba(c, 0.9)}` };
-  if (s.selection.style === "glow") return { background: rgba(c, 0.14), boxShadow: `0 0 0 1px ${rgba(c, 0.55)}, 0 0 16px ${rgba(c, 0.6)}` };
-  return { background: rgba(c, 0.3) };
-}
 
 export function labelStyle(s: Settings, scale = 1): CSSProperties {
   const lb = s.labels;
@@ -75,20 +68,20 @@ export function IconSample({
     <div
       className="sample"
       data-hover={hover}
-      data-label-hover={(s.labels.hoverOnly && !!label) || undefined}
-      style={{ width: Math.max(size + 36, 84 * labelScale), ...(selected ? selectionStyle(s) : null) }}
+      data-selected={selected}
+      data-label-hover={(s.labels.hoverOnly && !selected && !!label) || undefined}
+      style={{ width: Math.max(size + 36, 84 * labelScale) }}
     >
-      <div
-        className="sample-icon"
-        style={{
-          width: size,
-          height: size,
+      <div className="sample-icon" style={{ width: size, height: size, opacity: selected ? 1 : s.transparency.iconOpacity }}>
+        {selected && <span className="tile-bg" />}
+        <div style={{
+          width: size, height: size, placeItems: "center",
           borderRadius: plate ? plateRadius(ic.shape) : undefined,
           background: plate ? plateColor(s, resolveTheme(s.theme)) : undefined,
-          opacity: s.transparency.iconOpacity,
-        }}
-      >
-        <div style={{ width: inner, height: inner }}>{GLYPHS[glyph % GLYPHS.length]}</div>
+        }}>
+          <div style={{ width: inner, height: inner }}>{GLYPHS[glyph % GLYPHS.length]}</div>
+        </div>
+        {selected && <span className="selection-check" aria-hidden />}
       </div>
       {label && s.grid.labels && (
         <span className="sample-label" style={labelStyle(s, labelScale)}>

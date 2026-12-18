@@ -1,6 +1,6 @@
 import { MotionConfig } from "motion/react";
 import { useEffect, useRef } from "react";
-import { api, on } from "../api";
+import { api, emitToWindow, on } from "../api";
 import { t } from "../i18n";
 import { gridAt, orderedGrids } from "../layout/grid";
 import { isFolderId, isHeadingId, normalizeLayout, pageCount } from "../layout/model";
@@ -34,11 +34,13 @@ import { handleNavKey, keepLocalZoom, setupInteraction } from "./interaction";
 import { FolderPanel } from "./FolderPanel";
 import { MonitorSurface } from "./MonitorSurface";
 import { QuickLook } from "./QuickLook";
+import { panelGrid } from "./registry";
 import {
   applyQuiet,
   applySettings,
   commit,
   initDesktop,
+  isPanelOpen,
   recordOpen,
   refreshEnvironment,
   refreshItems,
@@ -50,6 +52,10 @@ import {
 } from "./store";
 import { Toasts } from "./Toasts";
 import { Wallpaper, WallpaperSync } from "./Wallpaper";
+import { ToolRing } from "./ToolRing";
+import { widgetKinds } from "../types";
+import { addWidget, widgetMenu } from "./widgetActions";
+import { mediaAction } from "./Music";
 
 export function DesktopView() {
   const ready = useDesk((s) => s.ready);
@@ -67,10 +73,7 @@ export function DesktopView() {
       useDesk.setState({ panel: null });
       newEmptyFolder(null);
     };
-    initDesktop()
-      .then(() => !disposed && api.takeLaunchNewGroup())
-      .then((pending) => pending && newGroup())
-      .catch((e) => console.error("init", e));
+    const initialized = initDesktop();
     if (import.meta.env.DEV) startDiag();
     keep(on<Quiet>("quiet-changed", applyQuiet));
     api.getQuiet().then(applyQuiet).catch(() => {});
@@ -78,21 +81,30 @@ export function DesktopView() {
     keep(on("environment-changed", () => refreshEnvironment().catch(console.error)));
     keep(on("wallpaper-changed", () => refreshWallpapers()));
     keep(on<{ settings: unknown }>("settings-changed", (p) => applySettings(keepLocalZoom(normalizeSettings(p.settings)))));
-    keep(on<{ raised: boolean }>("desktop-raised", (p) => useDesk.setState({ raised: p.raised })));
+    keep(
+      on<{ raised: boolean }>("desktop-raised", (p) => {
+        const was = useDesk.getState().raised;
+        useDesk.setState({ raised: p.raised });
+        if (was && !p.raised && isPanelOpen(useDesk.getState().panel)) closePanel();
+      }),
+    );
     keep(
       on<{ folderId: string }>("open-virtual-folder", (p) => {
         if (useDesk.getState().layout.folders[p.folderId]) {
-          useDesk.setState({ panel: null });
-          requestAnimationFrame(() => openFolder(p.folderId));
+          openFolder(p.folderId);
         }
       }),
     );
     keep(on<MenuPick>("menu-action", (p) => runMenuAction(p)));
     keep(on<{ id: string }>("item-opened", (p) => p?.id && recordOpen(p.id)));
-    keep(on<{ id: string }>("palette-action", (p) => runPaletteAction(p.id)));
-    keep(
+    keep(on<{ id: string; feedback?: boolean }>("palette-action", (p) => runPaletteAction(p.id, p.feedback)));
+    const trayReady = keep(
       on<{ action: string }>("tray-action", (p) => {
         if (p.action === "toggle-lock") toggleLock();
+        else if (p.action === "widgets") {
+          useDesk.setState({ panel: null });
+          void widgetMenu();
+        }
         else if (p.action === "new-group") newGroup();
         else if (p.action === "add-app") useDesk.setState({ dialog: { kind: "addApp", placement: null }, panel: null });
         else {
@@ -102,6 +114,9 @@ export function DesktopView() {
         }
       }),
     );
+    Promise.all([initialized, trayReady])
+      .then(() => { if (!disposed) return api.runLaunchAction(); })
+      .catch((e) => console.error("init", e));
     keep(
       on<{ layout: unknown }>("layout-replaced", (p) => {
         commit(normalizeLayout(p.layout) as Layout);
@@ -145,13 +160,14 @@ export function DesktopView() {
     <MotionConfig reducedMotion={reduce ? "always" : "user"}>
       <div
         className="desktop-root"
+        data-reduced={reduce || undefined}
         onPointerDown={(e) => {
           if (e.button === 0) beginMarquee(e);
         }}
         onContextMenu={(e) => {
           e.preventDefault();
           const st = useDesk.getState();
-          if (st.panel || st.dialog || isDragging()) return;
+          if (isPanelOpen(st.panel) || st.dialog || isDragging()) return;
           if ((e.target as HTMLElement).closest("[data-hit]")) return;
           showDesktopMenu(e.clientX, e.clientY);
         }}
@@ -165,6 +181,7 @@ export function DesktopView() {
         {ready && orderedGrids(grids).map((g) => <MonitorSurface key={g.monitorId} g={g} />)}
         <FolderPanel />
         <DragLayer />
+        {ready && <ToolRing/>}
         <Dialogs />
         <QuickLook />
         <Toasts />
@@ -174,7 +191,18 @@ export function DesktopView() {
 }
 
 /** Command palette entries that are not desktop-menu entries (the search window sends `palette-action`). */
-function runPaletteAction(id: string) {
+function runPaletteAction(id: string, feedback = false) {
+  if(id==="widgets") return void widgetMenu();
+  if(id.startsWith("widget:")) {
+    const kind=widgetKinds.find(k=>id===`widget:${k}`);
+    if (kind) {
+      const added = !!addWidget(kind);
+      if (feedback) void emitToWindow("settings", "widget-result", { kind, added }).catch(console.error);
+    }
+    return;
+  }
+  if(id.startsWith("media:")) return void mediaAction(id.slice(6));
+  if(id.startsWith("scene:")) return void import("./scenes").then(m=>m.scene(id.slice(6),false));
   if (id === "undo") undo();
   else if (id === "redo") redo();
   else if (id === "toggle-lock") toggleLock();
@@ -205,7 +233,7 @@ function useWheelPaging() {
   const lockUntil = useRef(0);
   return (e: React.WheelEvent) => {
     const st = useDesk.getState();
-    if (st.panel || st.dialog || isDragging()) return;
+    if (isPanelOpen(st.panel) || st.dialog || isDragging()) return;
     const g = gridAt(st.grids, e.clientX, e.clientY);
     if (!g) return;
     const now = performance.now();
@@ -227,14 +255,15 @@ function useKeyboard() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const st = useDesk.getState();
-      if (st.rename || st.dialog) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || st.rename || st.dialog) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
       const ctrl = e.ctrlKey || e.metaKey;
       const sel = [...st.selection];
+      if(ctrl&&e.shiftKey&&e.code==="KeyW") { e.preventDefault();void widgetMenu();return; }
 
       if (e.key === "Escape") {
-        if (st.panel) panelBack();
+        if (isPanelOpen(st.panel)) panelBack();
         else useDesk.setState({ selection: new Set() });
         return;
       }
@@ -251,10 +280,12 @@ function useKeyboard() {
       if (ctrl && (e.key === "a" || e.key === "A")) {
         e.preventDefault();
         // hidden icons (double-click / View ▸) cannot be selected, so nothing is deleted unseen
-        if (!st.panel && !st.settings.behavior.showIcons) return;
-        if (st.panel) {
-          const f = st.panel.stack[st.panel.stack.length - 1];
-          useDesk.setState({ selection: new Set(st.layout.folders[f]?.children ?? []) });
+        if (!isPanelOpen(st.panel) && !st.settings.behavior.showIcons) return;
+        if (isPanelOpen(st.panel)) {
+          const f = panelGrid.folderId && st.layout.folders[panelGrid.folderId];
+          if (f && f.kind !== "live" && f.kind !== "frequent") {
+            useDesk.setState({ selection: new Set(panelGrid.shown) });
+          }
         } else {
           const ids = Object.entries(st.layout.placements)
             .filter(([, pl]) => pl.p === (st.pages[pl.m] ?? 0))
@@ -265,7 +296,7 @@ function useKeyboard() {
       }
       if ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu") {
         e.preventDefault();
-        if (!st.panel) showMenuFromKeyboard(lastPointer);
+        if (!isPanelOpen(st.panel)) showMenuFromKeyboard(lastPointer);
         return;
       }
       if (e.altKey && e.key === "Enter") {
@@ -276,7 +307,7 @@ function useKeyboard() {
       if (ctrl && e.shiftKey && e.code === "KeyP" && sel.length === 0) {
         // command palette; with icons selected it stays "Yol olarak kopyala" like the menu says
         e.preventDefault();
-        if (st.panel) closePanel();
+        if (isPanelOpen(st.panel)) closePanel();
         api.showSearch(">").catch(() => {});
         return;
       }
@@ -292,7 +323,7 @@ function useKeyboard() {
       }
       if (ctrl && !e.shiftKey && e.code === "KeyV") {
         e.preventDefault();
-        if (!st.panel) pasteAt(lastPointer.x, lastPointer.y);
+        if (!isPanelOpen(st.panel)) pasteAt(lastPointer.x, lastPointer.y);
         return;
       }
       if (e.key === "Delete") {
@@ -341,6 +372,7 @@ function useKeyboard() {
         return;
       }
       if (
+        !isPanelOpen(st.panel) &&
         st.settings.behavior.typeToSearch &&
         !ctrl &&
         !e.altKey &&
@@ -348,7 +380,6 @@ function useKeyboard() {
         e.key.trim().length === 1
       ) {
         e.preventDefault();
-        if (st.panel) closePanel();
         api.showSearch(e.key).catch(() => {});
       }
     };

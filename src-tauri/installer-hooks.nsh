@@ -98,9 +98,12 @@ FunctionEnd
   ${If} $UpdateMode <> 1
     ; "Start with Windows" shortcut made by the app (Startup folder).
     Delete "$SMSTARTUP\Folder Explorer.lnk"
-    ; The New ▸ menu entry: remove exactly what was added.
+    ; 清理资源管理器和桌面菜单的分组入口。
     DeleteRegKey HKCU "Software\Classes\.fegroup"
     DeleteRegKey HKCU "Software\Classes\FolderExplorer.Group"
+    DeleteRegKey HKCU "Software\Classes\DesktopBackground\Shell\FolderExplorer.NewGroup"
+    DeleteRegKey HKCU "Software\Classes\DesktopBackground\Shell\FolderExplorer.Widgets"
+    DeleteRegKey HKCU "Software\Classes\DesktopBackground\Shell\FolderExplorer.Shelf"
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   ${EndIf}
 !macroend

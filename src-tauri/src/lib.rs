@@ -9,6 +9,8 @@ mod env;
 mod explorer_menu;
 mod hello;
 mod icons;
+mod tools;
+mod spectrum;
 mod items;
 mod lang;
 mod live;
@@ -70,10 +72,9 @@ pub fn quit_running() {
     desktop_window::quit_running_instance();
 }
 
-/// `folder-explorer.exe --new-group` (Windows' Yeni ▸ Folder Explorer grubu): hand over to the
-/// running desktop. False when it is not running (then the app starts and makes the group itself).
-pub fn new_group() -> bool {
-    desktop_window::post_new_group()
+/// 已运行则直接唤起；开发版缺少独立前端，不从菜单冷启动。
+pub fn forward_desktop_action(args: &[String]) -> bool {
+    shell_new::launch_index(args).is_some_and(|i| desktop_window::post_desktop_action(i) || cfg!(debug_assertions))
 }
 
 /// A panic on the main thread (Tauri's event loop) ends the app; one on a worker thread is caught
@@ -94,8 +95,8 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if args.iter().any(|a| a == "--new-group") {
-                windows_mgr::new_group(app);
+            if let Some(i) = shell_new::launch_index(&args) {
+                windows_mgr::desktop_action(app, shell_new::ENTRIES[i].0);
             } else if !args.iter().any(|a| a == "--autostart") {
                 let _ = windows_mgr::open_settings(app);
             }
@@ -104,6 +105,11 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol("fe", icons::protocol)
         .invoke_handler(tauri::generate_handler![
+            tools::media_session,
+            spectrum::music_spectrum,
+            desktop_window::wallpaper_samples,
+            tools::system_metrics,
+            tools::scene_windows,
             commands::get_environment,
             commands::list_desktop_items,
             commands::get_windows_layout,
@@ -163,7 +169,7 @@ pub fn run() {
             commands::open_settings_window,
             commands::show_search,
             commands::take_search_initial,
-            commands::take_launch_new_group,
+            commands::run_launch_action,
             commands::hide_search,
             commands::reveal_search,
             commands::raise_desktop,
@@ -195,9 +201,6 @@ pub fn run() {
             let handle = app.handle().clone();
             util::set_app(handle.clone());
             store::init();
-            if std::env::args().any(|a| a == "--new-group") {
-                windows_mgr::set_launch_new_group();
-            }
             // Must happen before the Windows icons are hidden.
             desktop_window::init_windows_layout();
             desktop_window::create(&handle)?;

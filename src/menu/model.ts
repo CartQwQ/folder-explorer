@@ -42,10 +42,26 @@ export function headingMenu(h: { style: "title" | "divider"; align: "left" | "ce
   ];
 }
 
-export type GroupSizeState = "small" | "large-2x2" | "large-3x3" | "large-other" | "fence";
+export type GroupSizeState =
+  | "small"
+  | "large-2x1"
+  | "large-1x2"
+  | "large-2x2"
+  | "large-3x2"
+  | "large-2x3"
+  | "large-3x3"
+  | "large-3x4"
+  | "large-other"
+  | "fence";
 
 /** A group tile's, large folder's, or fence's popup ("group:<action>"); a fence is always open, so it folds instead. */
-export function groupMenu(fence: boolean, collapsed = false, size?: GroupSizeState): OwnItem[] {
+export function groupMenu(
+  fence: boolean,
+  collapsed = false,
+  size?: GroupSizeState,
+  highlight?: { available: boolean; active: boolean },
+  canSort = false,
+): OwnItem[] {
   return [
     fence
       ? { id: "group:collapse", text: collapsed ? t.fence.expand : t.fence.collapse }
@@ -58,13 +74,44 @@ export function groupMenu(fence: boolean, collapsed = false, size?: GroupSizeSta
             text: t.cm.folderSize,
             items: [
               { id: "group:size:small", text: t.cm.sizeSmall, radio: true, checked: size === "small" },
+              { id: "group:size:2x1", text: t.cm.size2x1, radio: true, checked: size === "large-2x1" },
+              { id: "group:size:1x2", text: t.cm.size1x2, radio: true, checked: size === "large-1x2" },
               { id: "group:size:2x2", text: t.cm.sizeLarge2, radio: true, checked: size === "large-2x2" },
+              { id: "group:size:3x2", text: t.cm.size3x2, radio: true, checked: size === "large-3x2" },
+              { id: "group:size:2x3", text: t.cm.size2x3, radio: true, checked: size === "large-2x3" },
               { id: "group:size:3x3", text: t.cm.sizeLarge3, radio: true, checked: size === "large-3x3" },
+              { id: "group:size:3x4", text: t.cm.size3x4, radio: true, checked: size === "large-3x4" },
               { id: "group:size:fence", text: t.cm.sizeFence, radio: true, checked: size === "fence" },
             ],
           },
         ]
       : []),
+    ...(highlight?.available
+      ? [{ id: "group:highlightFirst", text: t.cm.highlightFirst, checked: highlight.active }]
+      : []),
+    ...(canSort
+      ? [
+          {
+            id: "group:sort",
+            text: t.cm.sortGroup,
+            items: [
+              { id: "group:sort:name", text: t.cm.sortName },
+              { id: "group:sort:usage", text: t.cm.sortByUsage },
+              { id: "group:sort:type", text: t.cm.sortType },
+            ],
+          },
+        ]
+      : []),
+    {
+      id: "group:preset",
+      text: t.cm.quickLook,
+      items: [
+        { id: "group:preset:frosted", text: t.cm.presetFrosted },
+        { id: "group:preset:dark", text: t.cm.presetDark },
+        { id: "group:preset:clear", text: t.cm.presetClear },
+        { id: "group:preset:default", text: t.cm.presetDefault },
+      ],
+    },
     { id: "group:settings", text: `${t.cm.groupSettings}\t${t.cm.hintSettings}` },
     { id: "", text: "", sep: true },
     { id: "group:dissolve", text: fence ? t.fence.dissolve : t.ungroup },

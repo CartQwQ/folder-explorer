@@ -1,7 +1,5 @@
-//! "Yeni grup oluştur" in Windows' Yeni ▸ menu (Explorer and Windows 11's own menu): the one
-//! entry the app writes into Windows' shell, by the user's choice (`behavior.newMenuEntry`,
-//! Ayarlar ▸ Davranış, on by default). Two per-user keys under HKCU\Software\Classes; turning the
-//! setting off or uninstalling removes exactly those. Clicking it runs `--new-group`.
+//! 桌面工具直接列在经典右键菜单，资源管理器的「新建」子菜单只提供新建分组。
+//! behavior.newMenuEntry 控制这些当前用户入口，关闭或卸载时一并清理。
 
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::ERROR_SUCCESS;
@@ -21,6 +19,16 @@ const EXT_KEY: PCWSTR = w!("Software\\Classes\\.fegroup");
 const SHELLNEW_KEY: PCWSTR = w!("Software\\Classes\\.fegroup\\ShellNew");
 const PROGID_KEY: PCWSTR = w!("Software\\Classes\\FolderExplorer.Group");
 const ICON_KEY: PCWSTR = w!("Software\\Classes\\FolderExplorer.Group\\DefaultIcon");
+
+// 索引同时用作已有桌面窗口的消息参数；保留旧版新建分组的 0。
+pub const ENTRIES: [(&str, &str, &str); 2] = [
+    ("newgroup", "--new-group", "NewGroup"),
+    ("widgets", "--widgets", "Widgets"),
+];
+
+pub fn launch_index(args: &[String]) -> Option<usize> {
+    ENTRIES.iter().position(|(_, flag, _)| args.iter().any(|arg| arg == flag))
+}
 
 fn wide_bytes(s: &str) -> Vec<u8> {
     s.encode_utf16().chain(std::iter::once(0)).flat_map(|u| u.to_le_bytes()).collect()
@@ -61,31 +69,62 @@ pub fn sync(enabled: bool) {
     if exe.is_empty() {
         return;
     }
-    let command = format!("\"{exe}\" --new-group");
+    let command = format!("\"{exe}\" {}", ENTRIES[0].1);
     let icon = format!("{exe},0");
     unsafe {
-        let ext = get_str(EXT_KEY, PCWSTR::null());
+        // 升级时也要清理旧版写入的桌面菜单项。
+        let legacy = w!("Software\\Classes\\DesktopBackground\\Shell\\FolderExplorer.Shelf");
+        let mut changed = RegDeleteTreeW(HKEY_CURRENT_USER, legacy) == ERROR_SUCCESS;
+        let write = |key, name, value: &str| {
+            if get_str(key, name).as_deref() == Some(value) {
+                return false;
+            }
+            match set_str(key, name, value) {
+                Ok(()) => true,
+                Err(e) => {
+                    crate::dlog!("Menu entry not written: {e}");
+                    false
+                }
+            }
+        };
         if enabled {
-            let current = get_str(SHELLNEW_KEY, w!("Command")).as_deref() == Some(command.as_str())
-                && get_str(SHELLNEW_KEY, w!("MenuText")).as_deref() == Some(menu_text())
-                && get_str(PROGID_KEY, PCWSTR::null()).as_deref() == Some(menu_text())
-                && ext.as_deref() == Some(PROGID);
-            if current {
-                return;
+            let label = menu_text();
+            let values = [
+                (EXT_KEY, PCWSTR::null(), PROGID),
+                (SHELLNEW_KEY, w!("Command"), command.as_str()),
+                (SHELLNEW_KEY, w!("MenuText"), label),
+                (SHELLNEW_KEY, w!("IconPath"), icon.as_str()),
+                (PROGID_KEY, PCWSTR::null(), label),
+                (ICON_KEY, PCWSTR::null(), icon.as_str()),
+            ];
+            for (key, name, value) in values {
+                changed |= write(key, name, value);
             }
-            let written = set_str(EXT_KEY, PCWSTR::null(), PROGID)
-                .and(set_str(SHELLNEW_KEY, w!("Command"), &command))
-                .and(set_str(SHELLNEW_KEY, w!("MenuText"), menu_text()))
-                .and(set_str(SHELLNEW_KEY, w!("IconPath"), &icon))
-                .and(set_str(PROGID_KEY, PCWSTR::null(), menu_text()))
-                .and(set_str(ICON_KEY, PCWSTR::null(), &icon));
-            match written {
-                Ok(()) => notify(),
-                Err(e) => crate::dlog!("New-menu entry not written: {e}"),
+        } else {
+            for key in [EXT_KEY, PROGID_KEY] {
+                changed |= RegDeleteTreeW(HKEY_CURRENT_USER, key) == ERROR_SUCCESS;
             }
-        } else if ext.is_some() || get_str(PROGID_KEY, PCWSTR::null()).is_some() {
-            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from("Software\\Classes\\.fegroup"));
-            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from("Software\\Classes\\FolderExplorer.Group"));
+        }
+        for (id, flag, suffix) in ENTRIES {
+            let path = format!(r"Software\Classes\DesktopBackground\Shell\FolderExplorer.{suffix}");
+            let key = HSTRING::from(path.as_str());
+            let root = PCWSTR(key.as_ptr());
+            if !enabled {
+                changed |= RegDeleteTreeW(HKEY_CURRENT_USER, root) == ERROR_SUCCESS;
+                continue;
+            }
+            let sub = HSTRING::from(format!(r"{path}\command"));
+            let cmd = format!("\"{exe}\" {flag}");
+            for (key, name, value) in [
+                (root, PCWSTR::null(), crate::windows_mgr::text(id)),
+                (root, w!("Icon"), icon.as_str()),
+                (root, w!("Position"), "Top"),
+                (PCWSTR(sub.as_ptr()), PCWSTR::null(), cmd.as_str()),
+            ] {
+                changed |= write(key, name, value);
+            }
+        }
+        if changed {
             notify();
         }
     }

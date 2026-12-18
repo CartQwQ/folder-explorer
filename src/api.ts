@@ -16,6 +16,10 @@ import type {
 } from "./types";
 
 export const api = {
+  mediaSession: (action: string, known: string) => invoke<MediaInfo | null>("media_session", { action, known }),
+  musicSpectrum: () => invoke<number[]>("music_spectrum"),
+  systemMetrics: () => invoke<{total:number;idle:number;memory:number;bytes:number}>("system_metrics"),
+  sceneWindows: (apps: import("./types").SceneApp[], restore: boolean) => invoke<import("./types").SceneApp[]>("scene_windows", {apps,restore}),
   getEnvironment: () => invoke<Environment>("get_environment"),
   listDesktopItems: () => invoke<DesktopItem[]>("list_desktop_items"),
   getWindowsLayout: () => invoke<WindowsLayout>("get_windows_layout"),
@@ -71,6 +75,7 @@ export const api = {
   createUrlShortcut: (url: string, name: string) =>
     invoke<string>("create_url_shortcut", { url, name }),
   getWallpapers: () => invoke<WallpaperInfo[]>("get_wallpapers"),
+  wallpaperSamples: () => invoke<string[]>("wallpaper_samples"),
   getQuiet: () => invoke<Quiet>("get_quiet"),
   loadState: () => invoke<PersistedState>("load_state"),
   saveLayout: (layout: unknown) => invoke<void>("save_layout", { layout }),
@@ -89,7 +94,7 @@ export const api = {
   hideSearch: () => invoke<void>("hide_search"),
   revealSearch: () => invoke<void>("reveal_search"),
   takeSearchInitial: () => invoke<string>("take_search_initial"),
-  takeLaunchNewGroup: () => invoke<boolean>("take_launch_new_group"),
+  runLaunchAction: () => invoke<void>("run_launch_action"),
   raiseDesktop: (raised: boolean) => invoke<void>("raise_desktop", { raised }),
   setWindowsIconsMode: (enabled: boolean) => invoke<void>("set_windows_icons_mode", { enabled }),
   quitApp: () => invoke<void>("quit_app"),
@@ -112,6 +117,10 @@ export function emitToWindow(label: string, event: string, payload: unknown) {
 }
 
 const feBase = (route: string) => convertFileSrc(route, "fe");
+
+export type MediaInfo = {
+  title:string; artist:string; key:string; duration:number; position:number; playing:boolean; ok:boolean; cover?:string|null;
+};
 
 export function iconUrl(parsingName: string, sizePx: number, version: string) {
   const s = Math.max(16, Math.min(256, Math.round(sizePx)));

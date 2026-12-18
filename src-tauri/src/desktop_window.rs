@@ -264,12 +264,10 @@ pub fn set_backdrop_blur(on: bool) {
 
 /// Private message: "close gracefully" (sent by `--quit`, e.g. from the uninstaller).
 const WM_FE_QUIT: u32 = WM_APP + 0x2F;
-/// Windows' Yeni ▸ Folder Explorer grubu runs `--new-group`, which posts this to the running desktop.
-const WM_FE_NEWGROUP: u32 = WM_APP + 0x30;
+const WM_FE_DESKTOP_ACTION: u32 = WM_APP + 0x30;
 const DESKTOP_TITLE: windows::core::PCWSTR = w!("Folder Explorer Masaüstü");
 
-/// `--new-group`: ask the running desktop for a new group. False when Folder Explorer is not running.
-pub fn post_new_group() -> bool {
+pub fn post_desktop_action(index: usize) -> bool {
     unsafe {
         let Ok(h) = FindWindowW(None, DESKTOP_TITLE) else { return false };
         if h.is_invalid() {
@@ -280,7 +278,7 @@ pub fn post_new_group() -> bool {
         let mut pid = 0u32;
         GetWindowThreadProcessId(h, Some(&mut pid));
         let _ = AllowSetForegroundWindow(pid);
-        PostMessageW(Some(h), WM_FE_NEWGROUP, WPARAM(0), LPARAM(0)).is_ok()
+        PostMessageW(Some(h), WM_FE_DESKTOP_ACTION, WPARAM(index), LPARAM(0)).is_ok()
     }
 }
 
@@ -630,9 +628,13 @@ fn progman() -> HWND {
 /// child of Progman (or a top-level one on older Windows). Then the picture Windows reports is not
 /// what is on screen, so a blurred "windows" wallpaper can't be painted from it.
 pub fn live_wallpaper() -> bool {
+    wallpaper_child().is_some()
+}
+
+fn wallpaper_child() -> Option<HWND> {
     unsafe {
         let shown = |w: HWND| IsWindowVisible(w).as_bool();
-        let drawn_in = |w: HWND| FindWindowExW(Some(w), None, None, None).is_ok_and(|c| !c.is_invalid() && shown(c));
+        let drawn_in = |w: HWND| FindWindowExW(Some(w), None, None, None).ok().filter(|c| !c.is_invalid() && shown(*c));
         let workers = |parent: Option<HWND>| {
             let mut out = Vec::new();
             let mut after = None;
@@ -646,12 +648,38 @@ pub fn live_wallpaper() -> bool {
             out
         };
         let pm = progman();
-        let in_progman = !pm.is_invalid() && workers(Some(pm)).into_iter().any(|w| shown(w) && drawn_in(w));
-        // older Windows: the WorkerW that holds the icons doesn't count, the one behind it does
-        in_progman
-            || workers(None).into_iter().any(|w| {
-                shown(w) && drawn_in(w) && FindWindowExW(Some(w), None, w!("SHELLDLL_DefView"), None).is_err()
-            })
+        if !pm.is_invalid() {
+            if let Some(c) = workers(Some(pm)).into_iter().filter(|w| shown(*w)).find_map(drawn_in) {
+                return Some(c);
+            }
+        }
+        workers(None).into_iter().filter(|w| shown(*w) && FindWindowExW(Some(*w), None, w!("SHELLDLL_DefView"), None).is_err()).find_map(drawn_in)
+    }
+}
+
+/// 只向动态壁纸子窗口请求九个颜色。独占 GPU 表面没有可读像素时回退到系统壁纸。
+#[tauri::command]
+pub async fn wallpaper_samples() -> Vec<String> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+    let Some(child) = wallpaper_child() else { return vec![] };
+    unsafe {
+        let mut r = RECT::default();
+        if GetClientRect(child, &mut r).is_err() { return vec![]; }
+        let dc = GetDC(Some(child));
+        if dc.is_invalid() { return vec![]; }
+        let mut colors = Vec::with_capacity(9);
+        for y in [1,3,5] {
+            for x in [1,3,5] {
+                let v = GetPixel(dc, r.right*x/6, r.bottom*y/6).0;
+                if v != u32::MAX {
+                    colors.push(format!("#{:02x}{:02x}{:02x}", v&255,(v>>8)&255,(v>>16)&255));
+                }
+            }
+        }
+        let _ = ReleaseDC(Some(child), dc);
+        if colors.iter().all(|c| c == "#000000") { colors.clear(); }
+        colors
     }
 }
 
@@ -695,19 +723,20 @@ fn bottom_anchor() -> HWND {
         if pm.is_invalid() {
             return HWND_BOTTOM;
         }
+        // Walk upward from Progman, skipping our own window and any WS_EX_TOPMOST windows so we
+        // always sit directly beneath the lowest normal app window. Only return HWND_TOP when no
+        // non-topmost window sits above Progman (e.g. Win+D "Show desktop").
         let mut prev = GetWindow(pm, GW_HWNDPREV).unwrap_or_default();
-        while !prev.is_invalid() && prev == me {
+        while !prev.is_invalid() {
+            if prev != me {
+                let ex = GetWindowLongPtrW(prev, GWL_EXSTYLE) as u32;
+                if ex & WS_EX_TOPMOST.0 == 0 {
+                    return prev;
+                }
+            }
             prev = GetWindow(prev, GW_HWNDPREV).unwrap_or_default();
         }
-        if prev.is_invalid() {
-            return HWND_TOP;
-        }
-        // Never slot in under a topmost window: that would make us topmost too.
-        let ex = GetWindowLongPtrW(prev, GWL_EXSTYLE) as u32;
-        if ex & WS_EX_TOPMOST.0 != 0 {
-            return HWND_TOP;
-        }
-        prev
+        HWND_TOP
     }
 }
 
@@ -1157,9 +1186,9 @@ fn on_foreground(hwnd: HWND, id_object: i32) {
         // Start menu, taskbar, Alt+Tab, Windows' own context menu… keep the current state.
         kick(0, 0);
     } else {
-        // Windows hands the foreground around for a moment when a menu closes; give a fresh raise
-        // time to settle before treating another window in front as "the user moved on".
-        if is_raised() && now_ms().saturating_sub(RAISED_AT.load(Ordering::SeqCst)) > 1500 {
+        // Windows hands the foreground around briefly when a menu closes; keep a short grace window
+        // so switching to any app window lowers a raised desktop right away.
+        if is_raised() && now_ms().saturating_sub(RAISED_AT.load(Ordering::SeqCst)) > 250 {
             set_raised(false, false);
         }
         kick(100, 0);
@@ -1364,9 +1393,9 @@ unsafe extern "system" fn subclass_proc(
             }
             return LRESULT(0);
         }
-        WM_FE_NEWGROUP => {
-            if let Some(app) = util::app() {
-                crate::windows_mgr::new_group(app);
+        WM_FE_DESKTOP_ACTION => {
+            if let (Some(app), Some(&(id, _, _))) = (util::app(), crate::shell_new::ENTRIES.get(wparam.0)) {
+                crate::windows_mgr::desktop_action(app, id);
             }
             return LRESULT(0);
         }

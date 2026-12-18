@@ -5,7 +5,7 @@ import { X } from "lucide-react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { api, iconUrl, previewUrl, thumbUrl } from "../api";
-import { locale, t } from "../i18n";
+import { language, locale, t } from "../i18n";
 import { fenceOf } from "../layout/blocks";
 import { primaryGrid } from "../layout/grid";
 import { isFolderId } from "../layout/model";
@@ -33,7 +33,8 @@ const TEXT = new Set(
   (
     "txt md markdown log csv tsv json jsonc xml yaml yml toml ini cfg conf env properties gitignore editorconfig html htm css " +
     "scss less js mjs cjs jsx ts tsx vue svelte rs py rb php java kt kts go c h cpp cc hpp cs fs swift lua sh bash zsh bat " +
-    "cmd ps1 psm1 sql r dart scala pl gradle srt vtt nfo reg"
+    "cmd ps1 psm1 sql r dart scala pl gradle srt vtt nfo reg aff osu osb lrc ass ssa bms bme bml sus chart sm ssc ma2 maidata " +
+    "jsonl ndjson cue m3u m3u8 pls ics diff patch tex bib ipynb graphql proto rsx wgsl glsl hlsl shader ini2 ahk vuex"
   ).split(" "),
 );
 const TEXT_LIMIT = 256 * 1024;
@@ -47,7 +48,7 @@ function viewOf(id: string, it: DesktopItem | undefined): View {
   if (VIDEO.test(it.path)) return "video";
   if (AUDIO.test(it.path)) return "audio";
   if (PDF.test(it.path)) return "pdf";
-  if (TEXT.has(it.ext.replace(/^\./, ""))) return "text";
+  if (TEXT.has(it.ext.replace(/^\./, "").toLowerCase())) return "text";
   return "info";
 }
 
@@ -351,7 +352,7 @@ function decodeText(buf: Uint8Array): string {
     // stream: a multi-byte character cut at the 256 KB boundary is not an error
     return new TextDecoder("utf-8", { fatal: true }).decode(buf, { stream: true });
   } catch {
-    return new TextDecoder("windows-1254").decode(buf);
+    return new TextDecoder(language()==="zh"?"gb18030":"windows-1254").decode(buf);
   }
 }
 
